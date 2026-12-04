@@ -1,4 +1,4 @@
-const GITHUB_PAGES_URL = 'https://yonmar22leal.github.io/Premios/';
+const GITHUB_PAGES_URL = 'https://yonmar22leal.github.io/premios/';
 
 export const assetUrl = (path) => {
   const cleanPath = String(path || '').replace(/^\/+/, '');
