@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
+import { CheckCircle2, Clock, Lock, Send, ShieldCheck, Trophy } from 'lucide-react';
 import { supabase } from '../services/supabase.js';
-import { hasVotedCategory, markCategoryVoted } from '../utils/votingCache.js';
+import { getVotedNomineeId, markCategoryVoted } from '../utils/votingCache.js';
 import CategorySelector from '../components/votingpage/CategorySelector.jsx';
 import NomineesGrid from '../components/votingpage/NomineesGrid.jsx';
 
@@ -9,31 +10,37 @@ const VotingPage = ({ isAdmin = false }) => {
   const [selectedCategoryId, setSelectedCategoryId] = useState(null);
   const [nominees, setNominees] = useState([]);
   const [selectedNomineeId, setSelectedNomineeId] = useState(null);
+  const [votedNomineeId, setVotedNomineeId] = useState(null);
   const [loadingCategories, setLoadingCategories] = useState(true);
   const [loadingNominees, setLoadingNominees] = useState(false);
   const [sendingVote, setSendingVote] = useState(false);
   const [message, setMessage] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
   const [alreadyVoted, setAlreadyVoted] = useState(false);
   const [presentationState, setPresentationState] = useState(null);
 
   // Cargar categorías
   useEffect(() => {
+    let active = true;
     const fetchCategories = async () => {
       setLoadingCategories(true);
       const { data, error } = await supabase
         .from('categories')
         .select('*')
         .order('id', { ascending: true });
-      
-      if (!error && data) {
+
+      if (active && !error && data) {
         setCategories(data);
       }
-      setLoadingCategories(false);
+      if (active) setLoadingCategories(false);
     };
     fetchCategories();
+    return () => {
+      active = false;
+    };
   }, []);
 
-  // Realtime subscription
+  // Realtime subscription al estado de presentación
   useEffect(() => {
     const channel = supabase
       .channel('presentation_state_changes_voting')
@@ -46,8 +53,7 @@ const VotingPage = ({ isAdmin = false }) => {
           setSelectedCategoryId(st.current_category_id || null);
         }
       )
-      .subscribe((status) => {
-      });
+      .subscribe();
 
     (async () => {
       const { data } = await supabase
@@ -64,31 +70,44 @@ const VotingPage = ({ isAdmin = false }) => {
     return () => supabase.removeChannel(channel);
   }, []);
 
-  // Cargar nominados cuando cambia categoría
-// Cargar nominados cuando cambia categoría
+  // Cargar nominados y voto previo cuando cambia categoría
   useEffect(() => {
-    if (!selectedCategoryId) {
-      setNominees([]);
-      setAlreadyVoted(false);
-      return;
-    }
+    let active = true;
 
-    // ⬇️ CAMBIO CLAVE: comprobar voto de forma asíncrona
-    (async () => {
-      const already = await hasVotedCategory(selectedCategoryId);
-      setAlreadyVoted(already);
-    })();
+    const loadCategoryData = async () => {
+      if (!selectedCategoryId) {
+        if (active) {
+          setNominees([]);
+          setAlreadyVoted(false);
+          setVotedNomineeId(null);
+          setSelectedNomineeId(null);
+          setMessage('');
+          setErrorMsg('');
+        }
+        return;
+      }
 
-    setSelectedNomineeId(null);
-    setMessage('');
+      if (active) {
+        setSelectedNomineeId(null);
+        setMessage('');
+        setErrorMsg('');
+        setLoadingNominees(true);
+      }
 
-    const fetchNominees = async () => {
-      setLoadingNominees(true);
-      const { data: joins } = await supabase
-        .from('nominee_categories')
-        .select('nominee_id')
-        .eq('category_id', selectedCategoryId);
+      const [existingNomineeId, joinsRes] = await Promise.all([
+        getVotedNomineeId(selectedCategoryId),
+        supabase
+          .from('nominee_categories')
+          .select('nominee_id')
+          .eq('category_id', selectedCategoryId),
+      ]);
 
+      if (!active) return;
+
+      setVotedNomineeId(existingNomineeId);
+      setAlreadyVoted(existingNomineeId !== null);
+
+      const joins = joinsRes.data;
       if (!joins?.length) {
         setNominees([]);
         setLoadingNominees(false);
@@ -98,127 +117,208 @@ const VotingPage = ({ isAdmin = false }) => {
       const { data: nomineesData } = await supabase
         .from('nominees')
         .select('*')
-        .in('id', joins.map(j => j.nominee_id));
+        .in(
+          'id',
+          joins.map((j) => j.nominee_id)
+        );
 
+      if (!active) return;
       setNominees(nomineesData || []);
       setLoadingNominees(false);
     };
 
-    fetchNominees();
+    loadCategoryData();
+    return () => {
+      active = false;
+    };
   }, [selectedCategoryId]);
 
-  const handleVote = async (nomineeId) => {
-    if (!selectedCategoryId) return;
+  const handleConfirmVote = async () => {
+    if (!selectedCategoryId || !selectedNomineeId) return;
 
-    const already = await hasVotedCategory(selectedCategoryId);
-    if (already) {
+    const existingNomineeId = await getVotedNomineeId(selectedCategoryId);
+    if (existingNomineeId !== null) {
+      setVotedNomineeId(existingNomineeId);
+      setAlreadyVoted(true);
       setMessage('Ya registraste tu voto en esta categoría.');
       return;
     }
 
     setSendingVote(true);
     setMessage('');
-    setSelectedNomineeId(nomineeId);
+    setErrorMsg('');
 
-    // ⬇️ si ahora markCategoryVoted inserta en Supabase, úsalo directo:
-    const ok = await markCategoryVoted(selectedCategoryId, nomineeId);
+    const ok = await markCategoryVoted(selectedCategoryId, selectedNomineeId);
 
     if (!ok) {
-      setMessage('Hubo un error al registrar tu voto.');
+      setErrorMsg('No se pudo registrar tu voto. Intenta de nuevo.');
     } else {
       setAlreadyVoted(true);
-      setMessage(`¡Voto ${isAdmin ? 'ADMIN' : 'público'} registrado! Gracias por participar.`);
+      setVotedNomineeId(selectedNomineeId);
+      setMessage(
+        isAdmin
+          ? '¡Voto administrativo registrado con éxito!'
+          : '¡Voto registrado! Gracias por participar.'
+      );
     }
 
     setSendingVote(false);
   };
 
-  const currentCategory = categories.find(cat => String(cat.id) === String(selectedCategoryId));
-  const isCategoryActive = presentationState?.current_view === 'voting' || 
-                          presentationState?.current_view === 'nominees';
+  const currentCategory = categories.find(
+    (cat) => String(cat.id) === String(selectedCategoryId)
+  );
+  const isCategoryActive =
+    presentationState?.current_view === 'voting' ||
+    presentationState?.current_view === 'nominees';
   const isAdminCategory = currentCategory?.admin === true;
+  const canVoteInCategory = isCategoryActive && (!isAdminCategory || isAdmin);
 
-  // 🔥 LÓGICA CORREGIDA: Admin SIEMPRE puede votar
-  const canVote = isCategoryActive && (!isAdminCategory || isAdmin);
+  const selectedNominee = nominees.find(
+    (n) => String(n.id) === String(selectedNomineeId)
+  );
+  const votedNominee = nominees.find(
+    (n) => String(n.id) === String(votedNomineeId)
+  );
 
   return (
-    <div className="min-h-screen bg-slate-950 text-white flex flex-col">
-      <header className="px-6 py-4 border-b border-white/10">
-        <h1 className="text-2xl font-bold text-yellow-300">
-          {isAdmin ? '🛡️ Votación ADMIN - Premios IEC 2025' : 'Votación Premios IEC 2025'}
-        </h1>
-        <p className="text-slate-300 text-sm mt-1">
-          {isAdmin ? 'Votación especial para categorías administrativas' : 'Sigue las instrucciones del presentador.'}
-        </p>
-        {alreadyVoted && (
-          <p className="text-xs text-emerald-400 mt-1">Ya registraste tu voto en esta categoría.</p>
-        )}
+    <div className="min-h-screen bg-slate-950/65 backdrop-blur-sm text-white flex flex-col">
+      {/* Cabecera */}
+      <header className="px-4 sm:px-6 py-4 border-b border-amber-300/15 bg-slate-950/55 backdrop-blur-md sticky top-0 z-20">
+        <div className="max-w-3xl mx-auto flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-amber-400/15 border border-amber-300/35 flex items-center justify-center text-amber-300 shrink-0">
+              {isAdmin ? <ShieldCheck className="w-5 h-5" /> : <Trophy className="w-5 h-5" />}
+            </div>
+            <div>
+              <h1 className="text-lg sm:text-xl font-extrabold text-amber-200 leading-tight">
+                {isAdmin ? 'Votación ADMIN · Premios IEC' : 'Premios IEC · Votación'}
+              </h1>
+              <p className="text-xs text-slate-300">
+                {isAdmin
+                  ? 'Modo autorizado para categorías administrativas'
+                  : 'Elige a tu favorito en vivo desde tu celular'}
+              </p>
+            </div>
+          </div>
+
+          {alreadyVoted && (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-xs font-semibold shrink-0">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              Votado
+            </span>
+          )}
+        </div>
       </header>
 
-      <main className="flex-1 px-6 py-6 flex flex-col gap-6">
-        <div>
-          <label className="block text-sm text-slate-300 mb-1">
-            Categoría {isCategoryActive ? '🎯' : '⏳'}
-            {isAdminCategory && (
-              <span className="ml-2 px-2 py-1 bg-purple-500/80 text-xs rounded-full font-bold">
-                ADMIN {isAdmin ? '✅' : '🔒'}
-              </span>
-            )}
-          </label>
-          <CategorySelector
-            categories={categories}
-            selectedCategoryId={selectedCategoryId}
-            presentationState={presentationState}
-            loadingCategories={loadingCategories}
-          />
-        </div>
+      {/* Contenido */}
+      <main className="flex-1 px-4 sm:px-6 py-5 pb-32 max-w-3xl w-full mx-auto flex flex-col gap-5">
+        <CategorySelector
+          categories={categories}
+          selectedCategoryId={selectedCategoryId}
+          presentationState={presentationState}
+          loadingCategories={loadingCategories}
+        />
 
-        {/* 🔥 LÓGICA SIMPLIFICADA Y CORREGIDA */}
+        {alreadyVoted && votedNominee && (
+          <div className="rounded-2xl bg-emerald-950/65 border border-emerald-400/45 p-4 flex items-center gap-3 shadow-lg animate-fadeIn">
+            <CheckCircle2 className="w-6 h-6 text-emerald-400 shrink-0" />
+            <div>
+              <p className="text-sm font-bold text-emerald-200">
+                {message || '¡Tu voto ya fue registrado!'}
+              </p>
+              <p className="text-xs text-emerald-100/80 mt-0.5">
+                Votaste por <span className="font-bold text-white">{votedNominee.name}</span>.
+                Espera al siguiente premio en la pantalla principal.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {errorMsg && (
+          <div className="rounded-2xl bg-red-950/70 border border-red-400/50 p-4 text-sm text-red-200 text-center">
+            {errorMsg}
+          </div>
+        )}
+
         {selectedCategoryId && isCategoryActive ? (
           isAdminCategory && !isAdmin ? (
-            <div className="text-center py-12 bg-purple-900/50 border-2 border-purple-500/50 rounded-2xl p-8">
-              <div className="w-24 h-24 mx-auto mb-6 rounded-2xl bg-purple-800/50 flex items-center justify-center">
-                <span className="text-4xl">🔒</span>
+            <div className="text-center py-10 px-6 bg-purple-950/60 backdrop-blur-md border border-purple-400/40 rounded-3xl shadow-xl">
+              <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-purple-500/20 border border-purple-400/40 flex items-center justify-center text-purple-200">
+                <Lock className="w-8 h-8" />
               </div>
-              <h3 className="text-2xl font-bold text-purple-300 mb-4">Categoría Administrativa</h3>
-              <p className="text-purple-200 text-lg mb-4">
-                Esta categoría solo puede votarse desde el modo ADMIN
+              <h3 className="text-xl font-bold text-purple-200 mb-2">
+                Categoría Administrativa
+              </h3>
+              <p className="text-purple-100/80 text-sm max-w-sm mx-auto">
+                Esta categoría es exclusiva del jurado administrativo. Pronto continuaremos con las votaciones del público.
               </p>
             </div>
           ) : (
             <NomineesGrid
               nominees={nominees}
               selectedNomineeId={selectedNomineeId}
-              onVote={handleVote}
+              votedNomineeId={votedNomineeId}
+              onSelectNominee={(id) => {
+                if (!alreadyVoted && !sendingVote) {
+                  setSelectedNomineeId(id);
+                  setErrorMsg('');
+                }
+              }}
               sendingVote={sendingVote}
               alreadyVoted={alreadyVoted}
               loadingNominees={loadingNominees}
             />
           )
         ) : selectedCategoryId && !isCategoryActive ? (
-          <div className="text-center py-12">
-            <div className="w-24 h-24 mx-auto mb-4 rounded-2xl bg-slate-800 flex items-center justify-center">
-              <span className="text-3xl">⏳</span>
+          <div className="text-center py-12 px-6 rounded-3xl bg-slate-900/60 backdrop-blur-md border border-white/10">
+            <div className="w-14 h-14 mx-auto mb-4 rounded-2xl bg-amber-400/10 border border-amber-300/25 flex items-center justify-center text-amber-300">
+              <Clock className="w-7 h-7" />
             </div>
-            <p className="text-slate-400 text-lg">Esperando modo de votación...</p>
-            <p className="text-sm text-slate-500 mt-1">
-              Selecciona "Nominados" o "Ganador" en el panel de control
+            <p className="text-amber-100 font-semibold text-base">
+              Esperando que inicie la votación
+            </p>
+            <p className="text-xs text-slate-300 mt-1.5 max-w-xs mx-auto">
+              Atento al escenario: en cuanto presenten los nominados podrás elegir a tu favorito aquí.
             </p>
           </div>
         ) : null}
-
-        {/* Mensajes */}
-        {sendingVote && (
-          <div className="mt-6 text-sky-300 text-lg font-semibold text-center py-4 bg-sky-900/30 rounded-2xl">
-            Enviando tu voto...
-          </div>
-        )}
-        {message && (
-          <div className="mt-6 text-emerald-400 font-bold text-lg text-center py-4 bg-emerald-900/30 rounded-2xl">
-            {message}
-          </div>
-        )}
       </main>
+
+      {/* Barra inferior fija para confirmar el voto */}
+      {canVoteInCategory && !alreadyVoted && selectedNominee && (
+        <div className="fixed bottom-0 inset-x-0 z-30 p-4 bg-slate-950/90 backdrop-blur-lg border-t border-amber-300/25 shadow-2xl animate-fadeIn">
+          <div className="max-w-3xl mx-auto flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              {selectedNominee.img_url && (
+                <img
+                  src={selectedNominee.img_url}
+                  alt={selectedNominee.name}
+                  className="w-11 h-11 rounded-full object-cover border-2 border-amber-300 shrink-0"
+                />
+              )}
+              <div className="min-w-0">
+                <p className="text-[11px] uppercase tracking-wider text-amber-200/80 font-semibold">
+                  Seleccionado
+                </p>
+                <p className="text-sm sm:text-base font-bold text-white truncate">
+                  {selectedNominee.name}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleConfirmVote}
+              disabled={sendingVote}
+              className="inline-flex items-center gap-2 px-5 py-3 rounded-xl font-bold text-sm sm:text-base bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 hover:from-amber-300 hover:to-yellow-200 shadow-lg shadow-amber-500/25 active:scale-95 transition disabled:opacity-60 shrink-0"
+            >
+              <Send className="w-4 h-4" />
+              {sendingVote ? 'Enviando...' : 'Confirmar voto'}
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

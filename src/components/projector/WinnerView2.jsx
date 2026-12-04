@@ -1,5 +1,5 @@
 // WinnerView2.jsx - REALTIME SIN RESETS
-import { useEffect, useState, useRef, useCallback } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { supabase } from '../../services/supabase.js';
 
 const WinnerView2 = ({ category }) => {

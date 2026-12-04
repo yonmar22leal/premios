@@ -1,71 +1,51 @@
-// PresentationView.jsx - FULLSCREEN AUTOMÁTICO
-import React, { useRef, useEffect, useCallback, useState } from 'react';
+// PresentationView.jsx
+import { useRef, useEffect, useCallback, useState } from 'react';
+import { Maximize2, Minimize2, X } from 'lucide-react';
 
 const PresentationView = ({ nominee, onEnd }) => {
   const videoRef = useRef(null);
-  const hasMounted = useRef(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
-  console.log('[PresentationView] Render con nominee:', nominee?.name);
-
   const handleEnd = useCallback(() => {
-    console.log('[PresentationView] Finalizando presentación');
     if (onEnd) onEnd();
   }, [onEnd]);
 
-  // ✅ Función para entrar en pantalla completa
   const enterFullscreen = useCallback(() => {
     const video = videoRef.current;
     if (video && video.requestFullscreen) {
-      video.requestFullscreen().then(() => {
-        setIsFullscreen(true);
-        console.log('[PresentationView] ✅ Entró en fullscreen');
-      }).catch(e => {
-        console.error('[PresentationView] ❌ Error fullscreen:', e);
-      });
+      video
+        .requestFullscreen()
+        .then(() => {
+          setIsFullscreen(true);
+        })
+        .catch(() => {});
     }
   }, []);
 
-  // ✅ Salir de fullscreen
   const exitFullscreen = useCallback(() => {
-    if (document.exitFullscreen) {
-      document.exitFullscreen();
+    if (document.fullscreenElement && document.exitFullscreen) {
+      document.exitFullscreen().catch(() => {});
       setIsFullscreen(false);
     }
   }, []);
 
   useEffect(() => {
-    hasMounted.current = true;
     const video = videoRef.current;
-    if (!video || !nominee?.video_url) {
-      console.warn('[PresentationView] Sin video ref o URL');
-      return;
-    }
-
-    console.log('[PresentationView] Configurando video:', nominee.video_url);
+    if (!video || !nominee?.video_url) return;
 
     const handleLoadedMetadata = () => {
-      console.log('[PresentationView] ✅ METADATA CARGADA - Fullscreen + Play');
-      
-      // ✅ Entrar en fullscreen automáticamente
       enterFullscreen();
-      
-      // Play después de fullscreen
-      video.play().catch(e => console.error('[PresentationView] ❌ Error play:', e));
+      video.play().catch((e) => console.error('[PresentationView] Error play:', e));
     };
 
-    const handleError = (e) => {
-      console.error('[PresentationView] ❌ Error video:', e);
-      console.error('target.error:', video.error);
+    const handleError = () => {
       handleEnd();
     };
 
     const handleEnded = () => {
-      console.log('[PresentationView] ✅ Video terminado');
       handleEnd();
     };
 
-    // ✅ Detectar cambios de fullscreen
     const handleFullscreenChange = () => {
       setIsFullscreen(!!document.fullscreenElement);
     };
@@ -75,16 +55,13 @@ const PresentationView = ({ nominee, onEnd }) => {
     video.addEventListener('ended', handleEnded);
     document.addEventListener('fullscreenchange', handleFullscreenChange);
 
-    // Pre-play (sin fullscreen aún)
-    video.play().catch(e => console.warn('[PresentationView] Pre-play failed:', e));
+    video.play().catch(() => {});
 
     return () => {
-      if (video) {
-        video.removeEventListener('loadedmetadata', handleLoadedMetadata);
-        video.removeEventListener('error', handleError);
-        video.removeEventListener('ended', handleEnded);
-        video.pause();
-      }
+      video.removeEventListener('loadedmetadata', handleLoadedMetadata);
+      video.removeEventListener('error', handleError);
+      video.removeEventListener('ended', handleEnded);
+      video.pause();
       document.removeEventListener('fullscreenchange', handleFullscreenChange);
       exitFullscreen();
     };
@@ -99,44 +76,60 @@ const PresentationView = ({ nominee, onEnd }) => {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 bg-black">
+    <div className="min-h-screen flex items-center justify-center p-4 bg-black relative animate-fadeIn">
       <div className="w-full h-full flex flex-col items-center justify-center max-w-6xl relative">
-        
-        {/* Debug info - Solo fuera de fullscreen */}
+        {/* Badge discreto con nombre del nominado fuera de fullscreen */}
         {!isFullscreen && (
-          <div className="absolute top-4 left-4 text-white bg-black/90 p-3 rounded-lg text-sm z-50 backdrop-blur-sm">
-            <p>🎥 {nominee.name}</p>
-            <p>Status: {isFullscreen ? 'Fullscreen' : 'Cargando...'}</p>
-            <button
-              onClick={enterFullscreen}
-              className="mt-2 px-4 py-1 bg-blue-600 hover:bg-blue-700 rounded text-sm"
-            >
-              📺 Pantalla Completa
-            </button>
+          <div className="absolute bottom-6 left-6 z-40 px-5 py-3 rounded-2xl bg-slate-950/80 backdrop-blur-md border border-amber-300/35 shadow-2xl">
+            <p className="text-[11px] uppercase tracking-[0.25em] text-amber-300 font-semibold">
+              Presentando a
+            </p>
+            <p className="text-xl font-extrabold text-white">{nominee.name}</p>
           </div>
         )}
 
-        {/* Botón salir fullscreen - Solo en fullscreen */}
-        {isFullscreen && (
+        {/* Controles discretos en esquina */}
+        <div className="absolute top-4 right-4 z-50 flex items-center gap-2">
+          {!isFullscreen ? (
+            <button
+              type="button"
+              onClick={enterFullscreen}
+              className="p-2.5 rounded-full bg-white/10 hover:bg-white/20 text-white border border-white/20 backdrop-blur-md transition"
+              title="Pantalla completa"
+            >
+              <Maximize2 className="w-5 h-5" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={exitFullscreen}
+              className="p-2.5 rounded-full bg-white/15 hover:bg-white/25 text-white border border-white/20 backdrop-blur-md transition"
+              title="Salir de pantalla completa"
+            >
+              <Minimize2 className="w-5 h-5" />
+            </button>
+          )}
+
           <button
-            onClick={exitFullscreen}
-            className="absolute top-4 right-4 z-50 bg-red-600 hover:bg-red-700 text-white p-3 rounded-full shadow-2xl"
-            title="Salir de pantalla completa"
+            type="button"
+            onClick={handleEnd}
+            className="p-2.5 rounded-full bg-rose-600/80 hover:bg-rose-500 text-white shadow-xl transition"
+            title="Cerrar presentación"
           >
-            ❌
+            <X className="w-5 h-5" />
           </button>
-        )}
-        
+        </div>
+
         <video
           ref={videoRef}
-          className={`w-full h-[80vh] max-w-6xl object-contain rounded-2xl shadow-2xl transition-all duration-300 ${
-            isFullscreen ? 'rounded-none shadow-none' : ''
+          className={`w-full h-[85vh] max-w-6xl object-contain rounded-2xl shadow-2xl transition-all duration-300 ${
+            isFullscreen ? 'rounded-none shadow-none h-screen max-w-none' : ''
           }`}
           src={nominee.video_url}
           autoPlay
           muted
           playsInline
-          controls={false} 
+          controls={false}
           preload="auto"
           loop={false}
         >

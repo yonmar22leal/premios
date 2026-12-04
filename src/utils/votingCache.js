@@ -12,23 +12,28 @@ export const getUserId = () => {
   return userId;
 };
 
-// ✅ COMPROBAR EN LA TABLA, NO EN iec_voted1
-export const hasVotedCategory = async (categoryId) => {
+// Comprobar si ya votó en Supabase y devolver el nominee_id si existe
+export const getVotedNomineeId = async (categoryId) => {
   const userId = getUserId();
 
   const { data, error } = await supabase
     .from('votes')
-    .select('id')
+    .select('nominee_id')
     .eq('category_id', categoryId)
     .eq('user_id', userId)
     .limit(1);
 
   if (error) {
     console.error('Error comprobando voto:', error);
-    return false;
+    return null;
   }
 
-  return data && data.length > 0;
+  return data && data.length > 0 ? data[0].nominee_id : null;
+};
+
+export const hasVotedCategory = async (categoryId) => {
+  const nomineeId = await getVotedNomineeId(categoryId);
+  return nomineeId !== null;
 };
 
 export const markCategoryVoted = async (categoryId, nomineeId) => {

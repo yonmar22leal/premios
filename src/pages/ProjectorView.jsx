@@ -1,6 +1,9 @@
-// ProjectorView.jsx - VERSIÓN CORREGIDA Y COMPLETA
-import { useEffect, useState, useRef } from 'react';
+// ProjectorView.jsx
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { QRCodeSVG } from 'qrcode.react';
+import { Sparkles, Smartphone } from 'lucide-react';
 import { supabase } from '../services/supabase.js';
+import { assetUrl, getVoteUrl } from '../utils/assets.js';
 import TitleScreen from '../components/projector/TitleScreen.jsx';
 import CategoriesView from '../components/projector/CategoriesView.jsx';
 import NomineesView from '../components/projector/NomineesView.jsx';
@@ -10,117 +13,16 @@ import PresentationView from '../components/projector/PresentationView.jsx';
 const ProjectorView = () => {
   const [state, setState] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [nominees, setNominees] = useState(null); // null = aún no cargados, [] = cargados vacío
+  const [nominees, setNominees] = useState(null);
   const [remotePresentation, setRemotePresentation] = useState(null);
+  const [qrOverlay, setQrOverlay] = useState({ show: false, url: '' });
+  const [stepReveal, setStepReveal] = useState(null); // { categoryId, count } | null
+  const [activeCategoryName, setActiveCategoryName] = useState(null);
 
-  const cacheRef = useRef({});
-  const lastCategoryRef = useRef(null);
+  const cacheRef = useRef({ categories: {} });
+  const lastStateJsonRef = useRef(null);
 
-  // Cache inicial para categories
-  if (!cacheRef.current.categories) cacheRef.current.categories = {};
-
-  // Fetch inicial
-  useEffect(() => {
-    fetchState(true);
-  }, []);
-
-  // Broadcast + polling
-  useEffect(() => {
-    const channel = supabase.channel('presentation_control');
-
-    // Refresh events
-    channel.on('broadcast', { event: 'refresh' }, () => {
-      console.log('[ProjectorView] refresh recibido');
-      fetchState(false);
-    });
-
-    // ✅ PRESENT_NOMINEE CORREGIDO - Parsing simple y directo
-    channel.on('broadcast', { event: 'present_nominee' }, (payload) => {
-      console.log('[ProjectorView] present_nominee recibido:', payload);
-      
-      try {
-        let nominee = null;
-        
-        // Caso 1: httpSend('present_nominee', { nominee: {...} })
-        if (payload.nominee) {
-          nominee = payload.nominee;
-        }
-        // Caso 2: send({ type: 'broadcast', event: 'present_nominee', payload: { nominee: {...} } })
-        else if (payload.payload?.nominee) {
-          nominee = payload.payload.nominee;
-        }
-        
-        console.log('[ProjectorView] nominee extraído:', nominee);
-        
-        if (nominee && nominee.video_url) {
-          console.log('[ProjectorView] Mostrando presentación:', nominee.video_url);
-          setRemotePresentation(nominee);
-        } else {
-          console.warn('[ProjectorView] No hay video_url válido:', nominee?.video_url);
-        }
-      } catch (e) {
-        console.error('[ProjectorView] Error parsing nominee:', e, payload);
-      }
-    });
-
-    channel.subscribe();
-
-    const interval = setInterval(() => {
-      fetchState(false);
-    }, 500);
-
-    return () => {
-      supabase.removeChannel(channel);
-      clearInterval(interval);
-    };
-  }, []);
-
-  const fetchState = async (isInitial) => {
-    try {
-      if (isInitial) setLoading(true);
-
-      const { data: stateData, error } = await supabase
-        .from('presentation_state')
-        .select('*')
-        .eq('id', 1)
-        .single();
-
-      if (error || !stateData) {
-        console.error('Error al obtener presentation_state', error);
-        if (isInitial) setLoading(false);
-        return;
-      }
-
-      // Evitar re-renders innecesarios
-      if (JSON.stringify(stateData) === JSON.stringify(state)) {
-        if (isInitial) setLoading(false);
-        return;
-      }
-
-      setState(stateData);
-
-      const { current_view, current_category_id } = stateData;
-
-      // Cachear nombre de categoría
-      if (current_category_id && !cacheRef.current.categories[current_category_id]) {
-        loadCategoryName(current_category_id).catch((e) => console.warn('loadCategoryName error', e));
-      }
-
-      if ((current_view === 'nominees' || current_view === 'voting') && current_category_id) {
-        lastCategoryRef.current = current_category_id;
-        await loadNominees(current_category_id);
-      } else {
-        setNominees(null);
-      }
-
-      if (isInitial) setLoading(false);
-    } catch (err) {
-      console.error('Error en fetchState', err);
-      if (isInitial) setLoading(false);
-    }
-  };
-
-  const loadNominees = async (categoryId) => {
+  const loadNominees = useCallback(async (categoryId) => {
     if (cacheRef.current[categoryId]) {
       setNominees(cacheRef.current[categoryId]);
       return;
@@ -132,21 +34,13 @@ const ProjectorView = () => {
         .select('nominee_id')
         .eq('category_id', categoryId);
 
-      if (joinsError) {
-        console.error('Error nominee_categories', joinsError);
-        setNominees([]);
-        cacheRef.current[categoryId] = [];
-        return;
-      }
-
-      if (!joins || joins.length === 0) {
+      if (joinsError || !joins || joins.length === 0) {
         setNominees([]);
         cacheRef.current[categoryId] = [];
         return;
       }
 
       const nomineeIds = joins.map((j) => j.nominee_id);
-
       const { data: nomineesData, error: nomineesError } = await supabase
         .from('nominees')
         .select('id, name, img_url, video_url')
@@ -167,10 +61,12 @@ const ProjectorView = () => {
       setNominees([]);
       cacheRef.current[categoryId] = [];
     }
-  };
+  }, []);
 
-  const loadCategoryName = async (categoryId) => {
-    if (cacheRef.current.categories[categoryId]) return cacheRef.current.categories[categoryId];
+  const loadCategoryName = useCallback(async (categoryId) => {
+    if (cacheRef.current.categories[categoryId]) {
+      return cacheRef.current.categories[categoryId];
+    }
 
     try {
       const { data, error } = await supabase
@@ -180,96 +76,232 @@ const ProjectorView = () => {
         .single();
 
       if (error || !data) {
-        console.warn('No se encontró categoría', error);
-        cacheRef.current.categories[categoryId] = { id: categoryId, name: `Categoría ${categoryId}` };
-        return cacheRef.current.categories[categoryId];
+        const fallback = { id: categoryId, name: `Categoría ${categoryId}` };
+        cacheRef.current.categories[categoryId] = fallback;
+        return fallback;
       }
 
       cacheRef.current.categories[categoryId] = data;
       return data;
     } catch (err) {
       console.error('Error loadCategoryName', err);
-      cacheRef.current.categories[categoryId] = { id: categoryId, name: `Categoría ${categoryId}` };
-      return cacheRef.current.categories[categoryId];
+      const fallback = { id: categoryId, name: `Categoría ${categoryId}` };
+      cacheRef.current.categories[categoryId] = fallback;
+      return fallback;
     }
-  };
+  }, []);
+
+  const fetchState = useCallback(
+    async (isInitial) => {
+      try {
+        const { data: stateData, error } = await supabase
+          .from('presentation_state')
+          .select('*')
+          .eq('id', 1)
+          .single();
+
+        if (error || !stateData) {
+          console.error('Error al obtener presentation_state', error);
+          if (isInitial) setLoading(false);
+          return;
+        }
+
+        const serialized = JSON.stringify(stateData);
+        if (serialized === lastStateJsonRef.current) {
+          if (isInitial) setLoading(false);
+          return;
+        }
+        lastStateJsonRef.current = serialized;
+        setState(stateData);
+
+        const { current_view, current_category_id } = stateData;
+
+        if (current_category_id) {
+          const cat = await loadCategoryName(current_category_id);
+          setActiveCategoryName(cat);
+        } else {
+          setActiveCategoryName(null);
+        }
+
+        if ((current_view === 'nominees' || current_view === 'voting') && current_category_id) {
+          await loadNominees(current_category_id);
+        } else {
+          setNominees(null);
+        }
+
+        if (isInitial) setLoading(false);
+      } catch (err) {
+        console.error('Error en fetchState', err);
+        if (isInitial) setLoading(false);
+      }
+    },
+    [loadCategoryName, loadNominees]
+  );
+
+  // Fetch inicial + broadcast + polling
+  useEffect(() => {
+    const initTimeout = setTimeout(() => {
+      fetchState(true);
+    }, 0);
+
+    const channel = supabase.channel('presentation_control');
+
+    channel.on('broadcast', { event: 'refresh' }, () => {
+      fetchState(false);
+    });
+
+    channel.on('broadcast', { event: 'present_nominee' }, (payload) => {
+      const nominee = payload.nominee || payload.payload?.nominee || null;
+      if (nominee && nominee.video_url) {
+        setRemotePresentation(nominee);
+      }
+    });
+
+    channel.on('broadcast', { event: 'stop_presentation' }, () => {
+      setRemotePresentation(null);
+    });
+
+    channel.on('broadcast', { event: 'toggle_qr' }, (payload) => {
+      const data = payload.payload || payload;
+      setQrOverlay({
+        show: Boolean(data?.show),
+        url: data?.url || getVoteUrl(false),
+      });
+    });
+
+    channel.on('broadcast', { event: 'reveal_step' }, (payload) => {
+      const data = payload.payload || payload;
+      if (!data || data.count === null || data.count === undefined) {
+        setStepReveal(null);
+      } else {
+        setStepReveal({
+          categoryId: data.categoryId,
+          count: Number(data.count),
+        });
+      }
+    });
+
+    channel.subscribe();
+
+    const interval = setInterval(() => {
+      fetchState(false);
+    }, 500);
+
+    return () => {
+      clearTimeout(initTimeout);
+      supabase.removeChannel(channel);
+      clearInterval(interval);
+    };
+  }, [fetchState]);
 
   if (loading || !state) {
     return (
-      <div className="min-h-screen bg-black text-white flex items-center justify-center">
-        <p className="text-2xl">Preparando presentación...</p>
+      <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center">
+        <p className="text-2xl text-amber-200 animate-pulse">Preparando presentación...</p>
       </div>
     );
   }
 
   const { current_view, current_category_id } = state;
+  const fallbackCategory = {
+    id: current_category_id,
+    name: activeCategoryName?.name || `Categoría ${current_category_id}`,
+  };
 
-  // ✅ PRIORIDAD 1: Remote presentation (interrumpe todo)
+  let mainContent = <TitleScreen />;
+
   if (remotePresentation) {
-    console.log('[ProjectorView] Renderizando PresentationView');
-    return (
+    mainContent = (
       <PresentationView
         nominee={remotePresentation}
-        onEnd={() => {
-          console.log('[ProjectorView] Presentation terminada');
-          setRemotePresentation(null);
-        }}
+        onEnd={() => setRemotePresentation(null)}
       />
     );
-  }
-
-  // Vista título
-  if (current_view === 'title') return <TitleScreen />;
-
-  // Vista categorías
-  if (current_view === 'category') {
+  } else if (current_view === 'title') {
+    mainContent = <TitleScreen />;
+  } else if (current_view === 'category') {
     if (current_category_id) {
-      const cat = cacheRef.current.categories[current_category_id];
-      if (!cat) {
-        return (
-          <div className="min-h-screen bg-black text-white flex items-center justify-center">
-            <p className="text-2xl">Cargando categoría...</p>
+      if (!activeCategoryName) {
+        mainContent = (
+          <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center">
+            <p className="text-2xl text-amber-200 animate-pulse">Cargando categoría...</p>
+          </div>
+        );
+      } else {
+        mainContent = (
+          <div
+            key={`cat-${current_category_id}`}
+            className="min-h-screen bg-cover bg-center text-white flex flex-col items-center justify-center p-8 relative animate-fadeIn"
+            style={{ backgroundImage: `url(${assetUrl('images/2.png')})` }}
+          >
+            <div className="absolute inset-0 bg-slate-950/45 pointer-events-none" />
+            <div className="relative z-10 max-w-5xl w-full px-8 py-12 rounded-3xl bg-slate-950/55 backdrop-blur-md border border-amber-300/30 shadow-2xl text-center">
+              <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-amber-400/15 border border-amber-300/35 text-amber-200 text-sm md:text-base font-bold tracking-[0.3em] uppercase mb-5">
+                <Sparkles className="w-4 h-4 text-amber-300" />
+                Categoría
+              </div>
+              <h1 className="text-5xl md:text-7xl lg:text-8xl font-black bg-gradient-to-b from-amber-100 via-amber-300 to-yellow-500 bg-clip-text text-transparent drop-shadow-2xl leading-tight">
+                {activeCategoryName.name}
+              </h1>
+            </div>
           </div>
         );
       }
-
-      return (
-        <div className="min-h-screen bg-[url('/images/3.png')] bg-cover bg-center via-slate-900 to-black text-white flex flex-col items-center justify-center">
-          <h1 className="text-10xl md:text-9xl font-extrabold text-[#eccf58] mb-4 drop-shadow-2xl font-sans [-webkit-text-stroke:2px_rgba(0,0,0,0.8)] text-center mt-20">
-            {cat.name}
-          </h1>
-          <p className="text-4xl text-slate-300"></p>
-        </div>
-      );
+    } else {
+      mainContent = <CategoriesView />;
     }
-    return <CategoriesView />;
-  }
+  } else if (current_view === 'nominees' || current_view === 'voting') {
+    const visibleLimit =
+      stepReveal && String(stepReveal.categoryId) === String(current_category_id)
+        ? stepReveal.count
+        : null;
 
-  // Vista nominados/votación
-  if (current_view === 'nominees' || current_view === 'voting') {
-    const cat = cacheRef.current.categories[current_category_id] || { 
-      id: current_category_id, 
-      name: `Categoría ${current_category_id}` 
-    };
-    return (
+    mainContent = (
       <NomineesView
-        category={cat}
+        key={`nominees-${current_category_id}`}
+        category={fallbackCategory}
         nominees={nominees}
+        visibleLimit={visibleLimit}
+      />
+    );
+  } else if (current_view === 'results' || current_view === 'winner') {
+    mainContent = (
+      <WinnerView
+        key={`winner-${current_category_id}`}
+        category={fallbackCategory}
       />
     );
   }
 
-  // Vista ganador
-  if (current_view === 'results' || current_view === 'winner') {
-    const cat = cacheRef.current.categories[current_category_id] || { 
-      id: current_category_id, 
-      name: `Categoría ${current_category_id}` 
-    };
-    return <WinnerView category={cat} />;
-  }
+  return (
+    <div className="relative min-h-screen">
+      {mainContent}
 
-  // Fallback
-  return <TitleScreen />;
+      {/* Overlay de código QR activado desde el Panel de Control */}
+      {qrOverlay.show && (
+        <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-lg flex items-center justify-center p-8 animate-fadeIn">
+          <div className="max-w-xl w-full rounded-3xl bg-slate-900/90 border-2 border-amber-300/45 p-10 text-center shadow-[0_0_80px_rgba(251,191,36,0.25)] flex flex-col items-center gap-6">
+            <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-amber-400/15 border border-amber-300/30 text-amber-200 text-sm font-bold uppercase tracking-[0.25em]">
+              <Smartphone className="w-4 h-4" />
+              Votación en vivo
+            </div>
+
+            <h2 className="text-3xl md:text-5xl font-black text-amber-200">
+              ¡Escanea para votar!
+            </h2>
+
+            <div className="bg-white p-5 rounded-3xl shadow-2xl">
+              <QRCodeSVG value={qrOverlay.url} size={260} />
+            </div>
+
+            <p className="text-slate-300 text-lg">
+              Apunta la cámara de tu teléfono al código QR para elegir a tu favorito.
+            </p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 };
 
 export default ProjectorView;
