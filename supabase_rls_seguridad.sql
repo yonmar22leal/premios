@@ -1,5 +1,7 @@
 -- ============================================================================
 -- Protección RLS (Row Level Security) para todas las tablas de Premios IEC
+-- - Público (anon): SOLO lectura en categorías, nominados y asignaciones.
+-- - Admin autenticado (authenticated): puede crear/editar/eliminar desde /#/admin.
 -- Ejecutar en Supabase -> SQL Editor
 -- ============================================================================
 
@@ -10,14 +12,20 @@ ALTER TABLE public.nominee_categories ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.presentation_state ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.votes ENABLE ROW LEVEL SECURITY;
 
--- 2. Quitar permisos de escritura innecesarios en tablas de catálogo (solo lectura)
-REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON public.categories FROM anon, authenticated;
-REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON public.nominees FROM anon, authenticated;
-REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON public.nominee_categories FROM anon, authenticated;
+-- 2. Quitar permisos de escritura al rol público (anon) en tablas de catálogo
+REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON public.categories FROM anon;
+REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON public.nominees FROM anon;
+REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON public.nominee_categories FROM anon;
 REVOKE INSERT, DELETE, TRUNCATE ON public.presentation_state FROM anon, authenticated;
 REVOKE UPDATE, TRUNCATE ON public.votes FROM anon, authenticated;
 
--- 3. Políticas de SOLO LECTURA para categorías, nominados y relación
+-- 3. Dar permisos de gestión SOLO al rol authenticated (Admin con sesión iniciada)
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.categories TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.nominees TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.nominee_categories TO authenticated;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO authenticated;
+
+-- 4. Políticas para categories
 DROP POLICY IF EXISTS "Public read categories" ON public.categories;
 CREATE POLICY "Public read categories"
   ON public.categories
@@ -25,6 +33,15 @@ CREATE POLICY "Public read categories"
   TO anon, authenticated
   USING (true);
 
+DROP POLICY IF EXISTS "Admin manage categories" ON public.categories;
+CREATE POLICY "Admin manage categories"
+  ON public.categories
+  FOR ALL
+  TO authenticated
+  USING (true)
+  WITH CHECK (true);
+
+-- 5. Políticas para nominees
 DROP POLICY IF EXISTS "Public read nominees" ON public.nominees;
 CREATE POLICY "Public read nominees"
   ON public.nominees
@@ -32,6 +49,15 @@ CREATE POLICY "Public read nominees"
   TO anon, authenticated
   USING (true);
 
+DROP POLICY IF EXISTS "Admin manage nominees" ON public.nominees;
+CREATE POLICY "Admin manage nominees"
+  ON public.nominees
+  FOR ALL
+  TO authenticated
+  USING (true)
+  WITH CHECK (true);
+
+-- 6. Políticas para nominee_categories
 DROP POLICY IF EXISTS "Public read nominee_categories" ON public.nominee_categories;
 CREATE POLICY "Public read nominee_categories"
   ON public.nominee_categories
@@ -39,7 +65,15 @@ CREATE POLICY "Public read nominee_categories"
   TO anon, authenticated
   USING (true);
 
--- 4. Políticas para presentation_state (lectura pública + actualización solo de la fila id = 1)
+DROP POLICY IF EXISTS "Admin manage nominee_categories" ON public.nominee_categories;
+CREATE POLICY "Admin manage nominee_categories"
+  ON public.nominee_categories
+  FOR ALL
+  TO authenticated
+  USING (true)
+  WITH CHECK (true);
+
+-- 7. Políticas para presentation_state (lectura pública + actualización solo de la fila id = 1)
 DROP POLICY IF EXISTS "Public read presentation_state" ON public.presentation_state;
 CREATE POLICY "Public read presentation_state"
   ON public.presentation_state
@@ -58,7 +92,7 @@ CREATE POLICY "Control panel update presentation_state"
     AND current_view IN ('title', 'category', 'nominees', 'voting', 'results', 'winner')
   );
 
--- 5. Políticas limpias para votes (lectura, inserción validada y borrado desde panel de control)
+-- 8. Políticas limpias para votes
 DROP POLICY IF EXISTS "Allow anonymous read votes" ON public.votes;
 DROP POLICY IF EXISTS "Allow anonymous vote insert" ON public.votes;
 DROP POLICY IF EXISTS "Clientes pueden leer votos" ON public.votes;

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Copy, ExternalLink, QrCode, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Check, Copy, ExternalLink, FolderKanban, QrCode, X } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { supabase } from '../services/supabase.js';
 import { getVoteUrl } from '../utils/assets.js';
@@ -459,6 +460,14 @@ const ControlPanel = () => {
               <ExternalLink className="w-4 h-4" />
               Enlaces / QR
             </button>
+
+            <Link
+              to="/admin"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-purple-500/20 border border-purple-400/40 text-purple-100 hover:bg-purple-500/30 transition"
+            >
+              <FolderKanban className="w-4 h-4" />
+              Editar Nominados
+            </Link>
           </div>
         </div>
       </header>

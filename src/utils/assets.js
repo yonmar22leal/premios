@@ -1,5 +1,33 @@
 const GITHUB_PAGES_URL = 'https://yonmar22leal.github.io/premios/';
 
+export const AVAILABLE_CUTOUTS = [
+  { label: 'Adrián', path: 'images/cutouts/adrian.png' },
+  { label: 'Alejandro', path: 'images/cutouts/alejandro.png' },
+  { label: 'Alfredo', path: 'images/cutouts/alfredo.png' },
+  { label: 'Camila', path: 'images/cutouts/camila.png' },
+  { label: 'Claudia', path: 'images/cutouts/claudia.png' },
+  { label: 'Enmanuel', path: 'images/cutouts/enmanuel.png' },
+  { label: 'Euselmar', path: 'images/cutouts/eusel.png' },
+  { label: 'Gabriel', path: 'images/cutouts/gabriel.png' },
+  { label: 'Génesis', path: 'images/cutouts/genesis.png' },
+  { label: 'Gregori', path: 'images/cutouts/gregori.png' },
+  { label: 'Irianny', path: 'images/cutouts/irianny.png' },
+  { label: 'José Griman', path: 'images/cutouts/jose griman.png' },
+  { label: 'July', path: 'images/cutouts/july.png' },
+  { label: 'Lely', path: 'images/cutouts/lely.png' },
+  { label: 'Luis Eduardo', path: 'images/cutouts/luis eduerdo.png' },
+  { label: 'Luis Enrique', path: 'images/cutouts/luis enrique.png' },
+  { label: 'Mariannys', path: 'images/cutouts/marianis.png' },
+  { label: 'Marielys', path: 'images/cutouts/marielys.png' },
+  { label: 'Mariems', path: 'images/cutouts/mariems.png' },
+  { label: 'Miguel', path: 'images/cutouts/miguel.png' },
+  { label: 'Nerimary', path: 'images/cutouts/nerimary.png' },
+  { label: 'Roberto', path: 'images/cutouts/roberto.png' },
+  { label: 'Sara', path: 'images/cutouts/sara.png' },
+  { label: 'Valeria', path: 'images/cutouts/valeria.png' },
+  { label: 'Yonmar', path: 'images/cutouts/yonmar.png' },
+];
+
 const CUTOUT_OVERRIDES = {
   'images/adrian.jpeg': 'images/cutouts/adrian.png',
   'images/alejandro.jpeg': 'images/cutouts/alejandro.png',

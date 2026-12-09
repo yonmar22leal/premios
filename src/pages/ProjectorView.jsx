@@ -150,6 +150,12 @@ const ProjectorView = () => {
       fetchState(false);
     });
 
+    channel.on('broadcast', { event: 'refresh_catalog' }, () => {
+      cacheRef.current = { categories: {} };
+      lastStateJsonRef.current = null;
+      fetchState(false);
+    });
+
     channel.on('broadcast', { event: 'present_nominee' }, (payload) => {
       const nominee = payload.nominee || payload.payload?.nominee || null;
       if (nominee && nominee.video_url) {
