@@ -1,5 +1,5 @@
-import { CheckCircle2, User } from 'lucide-react';
-import { mediaUrl } from '../../utils/assets.js';
+import { CheckCircle2 } from 'lucide-react';
+import PopoutAvatar from '../PopoutAvatar.jsx';
 
 const NomineesGrid = ({
   nominees,
@@ -49,7 +49,7 @@ const NomineesGrid = ({
             onClick={() => onSelectNominee(nominee.id)}
             disabled={sendingVote || alreadyVoted}
             aria-pressed={isSelected || isVotedTarget}
-            className={`group relative rounded-2xl p-4 flex flex-col items-center text-center transition-all duration-200 border backdrop-blur-md ${
+            className={`group relative rounded-2xl px-4 pb-4 pt-8 sm:pt-9 flex flex-col items-center text-center transition-all duration-200 border backdrop-blur-md ${
               isVotedTarget
                 ? 'bg-emerald-950/65 border-emerald-400 shadow-[0_0_24px_rgba(16,185,129,0.28)]'
                 : isSelected
@@ -69,25 +69,20 @@ const NomineesGrid = ({
               </span>
             )}
 
-            <div
-              className={`w-20 h-20 sm:w-24 sm:h-24 rounded-full overflow-hidden border-2 mb-3 bg-[radial-gradient(circle_at_top,rgba(251,191,36,0.28),rgba(127,29,29,0.55)_55%,rgba(2,6,23,0.95))] flex items-center justify-center transition-colors ${
+            <PopoutAvatar
+              src={nominee.img_url}
+              alt={nominee.name}
+              sizeClass="w-20 h-20 sm:w-24 sm:h-24"
+              borderClass={`border-2 transition-colors ${
                 isVotedTarget
                   ? 'border-emerald-400'
                   : isSelected
                   ? 'border-amber-300'
                   : 'border-amber-300/50 group-hover:border-amber-300'
               }`}
-            >
-              {nominee.img_url ? (
-                <img
-                  src={mediaUrl(nominee.img_url)}
-                  alt={nominee.name}
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <User className="w-9 h-9 text-slate-400" />
-              )}
-            </div>
+              fallbackClass="w-9 h-9 text-slate-400"
+              className="mb-3"
+            />
 
             <span
               className={`font-bold text-sm sm:text-base leading-tight ${

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Sparkles, User } from 'lucide-react';
-import { assetUrl, mediaUrl } from '../../utils/assets.js';
+import { Sparkles } from 'lucide-react';
+import { assetUrl } from '../../utils/assets.js';
+import PopoutAvatar from '../PopoutAvatar.jsx';
 
 const GRID_COL_MAP = {
   1: 'grid-cols-1 max-w-md mx-auto',
@@ -158,20 +159,25 @@ const NomineesView = ({ category, nominees, visibleLimit = null }) => {
 
   const getGridClasses = () => {
     if (totalCount <= 6 && GRID_COL_MAP[totalCount]) {
-      return `grid ${GRID_COL_MAP[totalCount]} gap-4 md:gap-6 justify-items-center`;
+      return `grid ${GRID_COL_MAP[totalCount]} gap-5 md:gap-7 justify-items-center`;
     }
     if (totalCount > 10) {
       return 'grid grid-cols-3 md:grid-cols-5 lg:grid-cols-7 gap-3 md:gap-4 justify-items-center';
     }
-    return 'grid grid-cols-2 md:grid-cols-4 gap-4 md:gap-5 justify-items-center';
+    return 'grid grid-cols-2 md:grid-cols-4 gap-5 md:gap-6 justify-items-center';
   };
 
-  const getAvatarSize = () => {
-    if (totalCount <= 4) return 'w-36 h-36 md:w-48 md:h-48 border-4';
-    if (totalCount <= 6) return 'w-32 h-32 md:w-40 md:h-40 border-4';
-    if (totalCount > 10) return 'w-20 h-20 md:w-28 md:h-28 border-2';
-    return 'w-28 h-28 md:w-36 md:h-36 border-4';
+  const getAvatarDimensions = () => {
+    if (totalCount <= 4) return 'w-40 h-40 md:w-52 md:h-52';
+    if (totalCount <= 6) return 'w-32 h-32 md:w-44 md:h-44';
+    if (totalCount > 10) return 'w-20 h-20 md:w-28 md:h-28';
+    return 'w-28 h-28 md:w-36 md:h-36';
   };
+
+  const getAvatarBorder = () =>
+    totalCount > 10
+      ? 'border-2 border-amber-300/85'
+      : 'border-4 border-amber-300/85';
 
   const getTextSize = () => {
     if (totalCount > 10) return 'text-base md:text-lg';
@@ -243,7 +249,7 @@ const NomineesView = ({ category, nominees, visibleLimit = null }) => {
       </header>
 
       {/* Grid fijo con todos los puestos */}
-      <main className="relative z-10 flex-1 px-4 md:px-10 pb-8 flex items-center justify-center">
+      <main className="relative z-10 flex-1 px-4 md:px-8 pb-8 flex items-center justify-center">
         <div className={`w-full max-w-7xl ${getGridClasses()} items-stretch`}>
           {nominees.map((nominee, index) => {
             const isRevealed = index < shownCount;
@@ -263,7 +269,7 @@ const NomineesView = ({ category, nominees, visibleLimit = null }) => {
                   className="w-full rounded-3xl bg-slate-950/25 border border-dashed border-amber-300/15 flex flex-col items-center justify-center p-4 md:p-6 opacity-40"
                 >
                   <div
-                    className={`${getAvatarSize()} rounded-full border-dashed border-amber-300/20 bg-slate-950/30 flex items-center justify-center mb-3`}
+                    className={`${getAvatarDimensions()} ${getAvatarBorder()} rounded-full border-dashed border-amber-300/20 bg-slate-950/30 flex items-center justify-center mt-5 md:mt-7 mb-3`}
                   >
                     <span className="text-2xl md:text-3xl font-black text-amber-200/30">
                       ?
@@ -280,7 +286,7 @@ const NomineesView = ({ category, nominees, visibleLimit = null }) => {
                 ref={(el) => {
                   cardRefs.current[index] = el;
                 }}
-                className={`w-full rounded-3xl bg-slate-950/55 backdrop-blur-md border shadow-[0_12px_35px_rgba(0,0,0,0.65)] flex flex-col items-center justify-center p-4 md:p-6 transition-all duration-300 ${
+                className={`w-full h-full rounded-3xl bg-slate-950/55 backdrop-blur-md border shadow-[0_12px_35px_rgba(0,0,0,0.65)] flex flex-col items-center justify-between px-3 pb-4 pt-9 md:px-5 md:pb-5 md:pt-11 transition-all duration-300 ${
                   hideUntilArrived ? 'opacity-0' : 'opacity-100'
                 } ${
                   isJustSettled
@@ -288,26 +294,21 @@ const NomineesView = ({ category, nominees, visibleLimit = null }) => {
                     : 'border-amber-300/25'
                 }`}
               >
-                <div
-                  className={`${getAvatarSize()} rounded-full overflow-hidden border-amber-300/80 shadow-[0_0_25px_rgba(251,191,36,0.28)] mb-3 bg-[radial-gradient(circle_at_top,rgba(251,191,36,0.28),rgba(127,29,29,0.55)_55%,rgba(2,6,23,0.95))] flex items-center justify-center shrink-0`}
-                >
-                  {nominee.img_url ? (
-                    <img
-                      src={mediaUrl(nominee.img_url)}
-                      alt={nominee.name}
-                      className="w-full h-full object-cover object-center"
-                      loading="lazy"
-                    />
-                  ) : (
-                    <User className="w-12 h-12 text-amber-200/60" />
-                  )}
-                </div>
+                <PopoutAvatar
+                  src={nominee.img_url}
+                  alt={nominee.name}
+                  sizeClass={getAvatarDimensions()}
+                  borderClass={getAvatarBorder()}
+                  className="mb-4"
+                />
 
-                <h2
-                  className={`font-extrabold text-center text-amber-50 drop-shadow-md leading-tight ${getTextSize()}`}
-                >
-                  {nominee.name}
-                </h2>
+                <div className="min-h-[3.5rem] md:min-h-[4.5rem] flex items-center justify-center w-full">
+                  <h2
+                    className={`font-extrabold text-center text-amber-50 drop-shadow-md leading-tight ${getTextSize()}`}
+                  >
+                    {nominee.name}
+                  </h2>
+                </div>
               </div>
             );
           })}
@@ -329,24 +330,22 @@ const NomineesView = ({ category, nominees, visibleLimit = null }) => {
             <div
               ref={spotlightRef}
               style={getSpotlightStyle()}
-              className="rounded-[2rem] bg-slate-950/90 backdrop-blur-xl border-2 border-amber-300/75 shadow-[0_0_95px_rgba(251,191,36,0.5)] px-10 py-8 md:px-14 md:py-10 flex flex-col items-center text-center max-w-lg w-full will-change-transform"
+              className="rounded-[2rem] bg-slate-950/90 backdrop-blur-xl border-2 border-amber-300/75 shadow-[0_0_95px_rgba(251,191,36,0.5)] px-10 pb-8 pt-10 md:px-14 md:pb-10 md:pt-12 flex flex-col items-center text-center max-w-lg w-full will-change-transform"
             >
-              <span className="inline-flex items-center gap-1.5 px-4 py-1 rounded-full bg-amber-400/20 border border-amber-300/40 text-amber-200 text-xs md:text-sm font-bold tracking-[0.25em] uppercase mb-5">
+              <span className="inline-flex items-center gap-1.5 px-4 py-1 rounded-full bg-amber-400/20 border border-amber-300/40 text-amber-200 text-xs md:text-sm font-bold tracking-[0.25em] uppercase mb-10 md:mb-12">
                 <Sparkles className="w-4 h-4 text-amber-300" />
                 Nominado #{spotlight.index + 1}
               </span>
 
-              <div className="w-52 h-52 md:w-72 md:h-72 rounded-full overflow-hidden border-[6px] border-amber-300 shadow-[0_0_50px_rgba(251,191,36,0.5)] mb-6 bg-[radial-gradient(circle_at_top,rgba(251,191,36,0.32),rgba(127,29,29,0.6)_55%,rgba(2,6,23,0.95))] flex items-center justify-center shrink-0">
-                {spotlightNominee.img_url ? (
-                  <img
-                    src={mediaUrl(spotlightNominee.img_url)}
-                    alt={spotlightNominee.name}
-                    className="w-full h-full object-cover object-center"
-                  />
-                ) : (
-                  <User className="w-24 h-24 text-amber-200/70" />
-                )}
-              </div>
+              <PopoutAvatar
+                src={spotlightNominee.img_url}
+                alt={spotlightNominee.name}
+                sizeClass="w-52 h-52 md:w-72 md:h-72"
+                borderClass="border-[6px] border-amber-300"
+                glowClass="shadow-[0_0_50px_rgba(251,191,36,0.5)]"
+                fallbackClass="w-24 h-24 text-amber-200/70"
+                className="mb-6"
+              />
 
               <h2 className="text-3xl md:text-5xl font-black text-white drop-shadow-xl leading-tight">
                 {spotlightNominee.name}

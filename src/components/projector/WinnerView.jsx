@@ -1,7 +1,8 @@
 import { useEffect, useState, useRef } from 'react';
-import { Crown, Sparkles, User } from 'lucide-react';
+import { Crown, Sparkles } from 'lucide-react';
 import { supabase } from '../../services/supabase.js';
-import { assetUrl, mediaUrl } from '../../utils/assets.js';
+import { assetUrl } from '../../utils/assets.js';
+import PopoutAvatar from '../PopoutAvatar.jsx';
 
 const CONFETTI_PIECES = Array.from({ length: 28 }, (_, i) => ({
   id: i,
@@ -235,22 +236,19 @@ const WinnerView = ({ category }) => {
                     key={winner.id}
                     className="flex flex-col items-center text-center"
                   >
-                    <div className="relative mb-6">
-                      <div className="absolute -top-7 left-1/2 -translate-x-1/2 z-20 bg-amber-400 text-slate-950 rounded-full p-2.5 shadow-[0_0_25px_rgba(251,191,36,0.9)]">
+                    <div className="relative mt-10 md:mt-14 mb-6">
+                      <div className="absolute -top-14 md:-top-16 left-1/2 -translate-x-1/2 z-20 bg-amber-400 text-slate-950 rounded-full p-2.5 shadow-[0_0_25px_rgba(251,191,36,0.9)]">
                         <Crown className="w-7 h-7" />
                       </div>
 
-                      <div className="w-52 h-52 md:w-72 md:h-72 rounded-full overflow-hidden border-[8px] border-amber-300 shadow-[0_0_70px_rgba(250,204,21,0.75)] bg-[radial-gradient(circle_at_top,rgba(251,191,36,0.35),rgba(127,29,29,0.6)_55%,rgba(2,6,23,0.95))] flex items-center justify-center">
-                        {winner.img_url ? (
-                          <img
-                            src={mediaUrl(winner.img_url)}
-                            alt={winner.name}
-                            className="w-full h-full object-cover object-center"
-                          />
-                        ) : (
-                          <User className="w-24 h-24 text-amber-200/70" />
-                        )}
-                      </div>
+                      <PopoutAvatar
+                        src={winner.img_url}
+                        alt={winner.name}
+                        sizeClass="w-52 h-52 md:w-72 md:h-72"
+                        borderClass="border-[8px] border-amber-300"
+                        glowClass="shadow-[0_0_70px_rgba(250,204,21,0.75)]"
+                        fallbackClass="w-24 h-24 text-amber-200/70"
+                      />
                     </div>
 
                     <h2 className="text-3xl md:text-5xl font-black text-white drop-shadow-xl">
