@@ -289,7 +289,7 @@ const NomineesView = ({ category, nominees, visibleLimit = null }) => {
                 }`}
               >
                 <div
-                  className={`${getAvatarSize()} rounded-full overflow-hidden border-amber-300/80 shadow-[0_0_25px_rgba(251,191,36,0.28)] mb-3 bg-slate-900 flex items-center justify-center shrink-0`}
+                  className={`${getAvatarSize()} rounded-full overflow-hidden border-amber-300/80 shadow-[0_0_25px_rgba(251,191,36,0.28)] mb-3 bg-[radial-gradient(circle_at_top,rgba(251,191,36,0.28),rgba(127,29,29,0.55)_55%,rgba(2,6,23,0.95))] flex items-center justify-center shrink-0`}
                 >
                   {nominee.img_url ? (
                     <img
@@ -336,7 +336,7 @@ const NomineesView = ({ category, nominees, visibleLimit = null }) => {
                 Nominado #{spotlight.index + 1}
               </span>
 
-              <div className="w-52 h-52 md:w-72 md:h-72 rounded-full overflow-hidden border-[6px] border-amber-300 shadow-[0_0_50px_rgba(251,191,36,0.5)] mb-6 bg-slate-900 flex items-center justify-center shrink-0">
+              <div className="w-52 h-52 md:w-72 md:h-72 rounded-full overflow-hidden border-[6px] border-amber-300 shadow-[0_0_50px_rgba(251,191,36,0.5)] mb-6 bg-[radial-gradient(circle_at_top,rgba(251,191,36,0.32),rgba(127,29,29,0.6)_55%,rgba(2,6,23,0.95))] flex items-center justify-center shrink-0">
                 {spotlightNominee.img_url ? (
                   <img
                     src={mediaUrl(spotlightNominee.img_url)}

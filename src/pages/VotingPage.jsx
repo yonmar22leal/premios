@@ -295,7 +295,7 @@ const VotingPage = ({ isAdmin = false }) => {
                 <img
                   src={mediaUrl(selectedNominee.img_url)}
                   alt={selectedNominee.name}
-                  className="w-11 h-11 rounded-full object-cover border-2 border-amber-300 shrink-0"
+                  className="w-11 h-11 rounded-full object-cover border-2 border-amber-300 bg-[radial-gradient(circle_at_top,rgba(251,191,36,0.28),rgba(127,29,29,0.55)_55%,rgba(2,6,23,0.95))] shrink-0"
                 />
               )}
               <div className="min-w-0">

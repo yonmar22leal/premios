@@ -240,7 +240,7 @@ const WinnerView = ({ category }) => {
                         <Crown className="w-7 h-7" />
                       </div>
 
-                      <div className="w-52 h-52 md:w-72 md:h-72 rounded-full overflow-hidden border-[8px] border-amber-300 shadow-[0_0_70px_rgba(250,204,21,0.75)] bg-slate-900 flex items-center justify-center">
+                      <div className="w-52 h-52 md:w-72 md:h-72 rounded-full overflow-hidden border-[8px] border-amber-300 shadow-[0_0_70px_rgba(250,204,21,0.75)] bg-[radial-gradient(circle_at_top,rgba(251,191,36,0.35),rgba(127,29,29,0.6)_55%,rgba(2,6,23,0.95))] flex items-center justify-center">
                         {winner.img_url ? (
                           <img
                             src={mediaUrl(winner.img_url)}

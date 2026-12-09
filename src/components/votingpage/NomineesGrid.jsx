@@ -70,7 +70,7 @@ const NomineesGrid = ({
             )}
 
             <div
-              className={`w-20 h-20 sm:w-24 sm:h-24 rounded-full overflow-hidden border-2 mb-3 bg-slate-800 flex items-center justify-center transition-colors ${
+              className={`w-20 h-20 sm:w-24 sm:h-24 rounded-full overflow-hidden border-2 mb-3 bg-[radial-gradient(circle_at_top,rgba(251,191,36,0.28),rgba(127,29,29,0.55)_55%,rgba(2,6,23,0.95))] flex items-center justify-center transition-colors ${
                 isVotedTarget
                   ? 'border-emerald-400'
                   : isSelected

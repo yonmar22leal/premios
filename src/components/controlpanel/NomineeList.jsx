@@ -214,7 +214,7 @@ const NomineeList = ({
                 }`}
               >
                 <div className="flex items-center gap-3">
-                  <div className="w-12 h-12 rounded-full overflow-hidden bg-slate-800 border border-amber-300/40 flex items-center justify-center shrink-0">
+                  <div className="w-12 h-12 rounded-full overflow-hidden bg-[radial-gradient(circle_at_top,rgba(251,191,36,0.25),rgba(127,29,29,0.5)_55%,rgba(2,6,23,0.95))] border border-amber-300/40 flex items-center justify-center shrink-0">
                     {n.img_url ? (
                       <img
                         src={mediaUrl(n.img_url)}
