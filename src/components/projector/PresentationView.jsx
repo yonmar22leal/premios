@@ -1,6 +1,7 @@
 // PresentationView.jsx
 import { useRef, useEffect, useCallback, useState } from 'react';
 import { Maximize2, Minimize2, X } from 'lucide-react';
+import { mediaUrl } from '../../utils/assets.js';
 
 const PresentationView = ({ nominee, onEnd }) => {
   const videoRef = useRef(null);
@@ -125,7 +126,7 @@ const PresentationView = ({ nominee, onEnd }) => {
           className={`w-full h-[85vh] max-w-6xl object-contain rounded-2xl shadow-2xl transition-all duration-300 ${
             isFullscreen ? 'rounded-none shadow-none h-screen max-w-none' : ''
           }`}
-          src={nominee.video_url}
+          src={mediaUrl(nominee.video_url)}
           autoPlay
           muted
           playsInline

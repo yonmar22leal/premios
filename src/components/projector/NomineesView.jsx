@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Sparkles, User } from 'lucide-react';
-import { assetUrl } from '../../utils/assets.js';
+import { assetUrl, mediaUrl } from '../../utils/assets.js';
 
 const GRID_COL_MAP = {
   1: 'grid-cols-1 max-w-md mx-auto',
@@ -293,7 +293,7 @@ const NomineesView = ({ category, nominees, visibleLimit = null }) => {
                 >
                   {nominee.img_url ? (
                     <img
-                      src={nominee.img_url}
+                      src={mediaUrl(nominee.img_url)}
                       alt={nominee.name}
                       className="w-full h-full object-cover object-center"
                       loading="lazy"
@@ -339,7 +339,7 @@ const NomineesView = ({ category, nominees, visibleLimit = null }) => {
               <div className="w-52 h-52 md:w-72 md:h-72 rounded-full overflow-hidden border-[6px] border-amber-300 shadow-[0_0_50px_rgba(251,191,36,0.5)] mb-6 bg-slate-900 flex items-center justify-center shrink-0">
                 {spotlightNominee.img_url ? (
                   <img
-                    src={spotlightNominee.img_url}
+                    src={mediaUrl(spotlightNominee.img_url)}
                     alt={spotlightNominee.name}
                     className="w-full h-full object-cover object-center"
                   />

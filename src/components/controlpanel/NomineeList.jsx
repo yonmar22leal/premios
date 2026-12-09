@@ -13,6 +13,7 @@ import {
   Users,
 } from 'lucide-react';
 import { useState } from 'react';
+import { mediaUrl } from '../../utils/assets.js';
 
 const NomineeList = ({
   state,
@@ -216,7 +217,7 @@ const NomineeList = ({
                   <div className="w-12 h-12 rounded-full overflow-hidden bg-slate-800 border border-amber-300/40 flex items-center justify-center shrink-0">
                     {n.img_url ? (
                       <img
-                        src={n.img_url}
+                        src={mediaUrl(n.img_url)}
                         alt={n.name}
                         className="w-full h-full object-cover"
                       />

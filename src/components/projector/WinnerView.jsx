@@ -1,7 +1,7 @@
 import { useEffect, useState, useRef } from 'react';
 import { Crown, Sparkles, User } from 'lucide-react';
 import { supabase } from '../../services/supabase.js';
-import { assetUrl } from '../../utils/assets.js';
+import { assetUrl, mediaUrl } from '../../utils/assets.js';
 
 const CONFETTI_PIECES = Array.from({ length: 28 }, (_, i) => ({
   id: i,
@@ -243,7 +243,7 @@ const WinnerView = ({ category }) => {
                       <div className="w-52 h-52 md:w-72 md:h-72 rounded-full overflow-hidden border-[8px] border-amber-300 shadow-[0_0_70px_rgba(250,204,21,0.75)] bg-slate-900 flex items-center justify-center">
                         {winner.img_url ? (
                           <img
-                            src={winner.img_url}
+                            src={mediaUrl(winner.img_url)}
                             alt={winner.name}
                             className="w-full h-full object-cover object-center"
                           />

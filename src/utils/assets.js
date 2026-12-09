@@ -5,6 +5,15 @@ export const assetUrl = (path) => {
   return `${import.meta.env.BASE_URL}${cleanPath}`;
 };
 
+export const mediaUrl = (url) => {
+  if (!url) return '';
+  const trimmed = String(url).trim();
+  if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('data:')) {
+    return trimmed;
+  }
+  return assetUrl(encodeURI(trimmed));
+};
+
 export const getAppBaseUrl = () => {
   if (typeof window === 'undefined') return GITHUB_PAGES_URL;
   const { hostname, href } = window.location;

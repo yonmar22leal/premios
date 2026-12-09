@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { CheckCircle2, Clock, Lock, Send, ShieldCheck, Trophy } from 'lucide-react';
 import { supabase } from '../services/supabase.js';
+import { mediaUrl } from '../utils/assets.js';
 import { getVotedNomineeId, markCategoryVoted } from '../utils/votingCache.js';
 import CategorySelector from '../components/votingpage/CategorySelector.jsx';
 import NomineesGrid from '../components/votingpage/NomineesGrid.jsx';
@@ -292,7 +293,7 @@ const VotingPage = ({ isAdmin = false }) => {
             <div className="flex items-center gap-3 min-w-0">
               {selectedNominee.img_url && (
                 <img
-                  src={selectedNominee.img_url}
+                  src={mediaUrl(selectedNominee.img_url)}
                   alt={selectedNominee.name}
                   className="w-11 h-11 rounded-full object-cover border-2 border-amber-300 shrink-0"
                 />

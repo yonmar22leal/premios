@@ -1,4 +1,5 @@
 import { CheckCircle2, User } from 'lucide-react';
+import { mediaUrl } from '../../utils/assets.js';
 
 const NomineesGrid = ({
   nominees,
@@ -79,7 +80,7 @@ const NomineesGrid = ({
             >
               {nominee.img_url ? (
                 <img
-                  src={nominee.img_url}
+                  src={mediaUrl(nominee.img_url)}
                   alt={nominee.name}
                   className="w-full h-full object-cover"
                 />
