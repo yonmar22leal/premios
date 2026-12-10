@@ -1,7 +1,6 @@
 import { useEffect, useState, useRef } from 'react';
 import { Crown, Sparkles } from 'lucide-react';
 import { supabase } from '../../services/supabase.js';
-import { assetUrl } from '../../utils/assets.js';
 import PopoutAvatar from '../PopoutAvatar.jsx';
 
 const CONFETTI_PIECES = Array.from({ length: 28 }, (_, i) => ({
@@ -169,12 +168,9 @@ const WinnerView = ({ category }) => {
   }
 
   return (
-    <div
-      className="min-h-screen bg-cover bg-center text-white flex flex-col items-center justify-center relative overflow-hidden p-6"
-      style={{ backgroundImage: `url(${assetUrl('images/2.png')})` }}
-    >
+    <div className="min-h-screen text-white flex flex-col items-center justify-center relative overflow-hidden p-6">
       {/* Luces radiales festivas */}
-      <div className="absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(250,204,21,0.32),transparent_60%),radial-gradient(circle_at_bottom,rgba(15,23,42,0.85),rgba(2,6,23,0.92))] pointer-events-none" />
+      <div className="absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(250,204,21,0.28),transparent_60%),radial-gradient(circle_at_bottom,rgba(2,6,23,0.55),transparent_70%)] pointer-events-none" />
 
       {/* Confeti dorado al revelar */}
       {stage === 'revealed' && (

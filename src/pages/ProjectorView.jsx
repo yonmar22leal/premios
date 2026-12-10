@@ -1,14 +1,22 @@
 // ProjectorView.jsx
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { Sparkles, Smartphone } from 'lucide-react';
+import { Smartphone } from 'lucide-react';
 import { supabase } from '../services/supabase.js';
-import { assetUrl, getVoteUrl } from '../utils/assets.js';
+import { getVoteUrl } from '../utils/assets.js';
+import {
+  getStoredTheme,
+  isValidTheme,
+  resolveTheme,
+  storeTheme,
+} from '../utils/projectorTheme.js';
 import TitleScreen from '../components/projector/TitleScreen.jsx';
 import CategoriesView from '../components/projector/CategoriesView.jsx';
+import CategoryAnnounce from '../components/projector/CategoryAnnounce.jsx';
 import NomineesView from '../components/projector/NomineesView.jsx';
 import WinnerView from '../components/projector/WinnerView.jsx';
 import PresentationView from '../components/projector/PresentationView.jsx';
+import ThemeBackground from '../components/projector/ThemeBackground.jsx';
 
 const ProjectorView = () => {
   const [state, setState] = useState(null);
@@ -18,6 +26,7 @@ const ProjectorView = () => {
   const [qrOverlay, setQrOverlay] = useState({ show: false, url: '' });
   const [stepReveal, setStepReveal] = useState(null); // { categoryId, count } | null
   const [activeCategoryName, setActiveCategoryName] = useState(null);
+  const [themeId, setThemeId] = useState(getStoredTheme);
 
   const cacheRef = useRef({ categories: {} });
   const lastStateJsonRef = useRef(null);
@@ -187,7 +196,20 @@ const ProjectorView = () => {
       }
     });
 
-    channel.subscribe();
+    channel.on('broadcast', { event: 'set_theme' }, (payload) => {
+      const data = payload.payload || payload;
+      if (data && isValidTheme(data.theme)) {
+        storeTheme(data.theme);
+        setThemeId(data.theme);
+      }
+    });
+
+    channel.subscribe((status) => {
+      // Al conectar, pedimos al panel de control el fondo elegido actualmente
+      if (status === 'SUBSCRIBED') {
+        channel.send({ type: 'broadcast', event: 'request_theme', payload: {} });
+      }
+    });
 
     const interval = setInterval(() => {
       fetchState(false);
@@ -235,22 +257,10 @@ const ProjectorView = () => {
         );
       } else {
         mainContent = (
-          <div
+          <CategoryAnnounce
             key={`cat-${current_category_id}`}
-            className="min-h-screen bg-cover bg-center text-white flex flex-col items-center justify-center p-8 relative animate-fadeIn"
-            style={{ backgroundImage: `url(${assetUrl('images/2.png')})` }}
-          >
-            <div className="absolute inset-0 bg-slate-950/45 pointer-events-none" />
-            <div className="relative z-10 max-w-5xl w-full px-8 py-12 rounded-3xl bg-slate-950/55 backdrop-blur-md border border-amber-300/30 shadow-2xl text-center">
-              <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-amber-400/15 border border-amber-300/35 text-amber-200 text-sm md:text-base font-bold tracking-[0.3em] uppercase mb-5">
-                <Sparkles className="w-4 h-4 text-amber-300" />
-                Categoría
-              </div>
-              <h1 className="text-5xl md:text-7xl lg:text-8xl font-black bg-gradient-to-b from-amber-100 via-amber-300 to-yellow-500 bg-clip-text text-transparent drop-shadow-2xl leading-tight">
-                {activeCategoryName.name}
-              </h1>
-            </div>
-          </div>
+            name={activeCategoryName.name}
+          />
         );
       }
     } else {
@@ -281,7 +291,11 @@ const ProjectorView = () => {
 
   return (
     <div className="relative min-h-screen">
-      {mainContent}
+      {!remotePresentation && (
+        <ThemeBackground theme={resolveTheme(themeId, current_view)} />
+      )}
+
+      <div className="relative z-10 min-h-screen">{mainContent}</div>
 
       {/* Overlay de código QR activado desde el Panel de Control */}
       {qrOverlay.show && (

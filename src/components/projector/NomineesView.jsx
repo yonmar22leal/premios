@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import { Sparkles } from 'lucide-react';
-import { assetUrl } from '../../utils/assets.js';
 import PopoutAvatar from '../PopoutAvatar.jsx';
 
 const GRID_COL_MAP = {
@@ -226,12 +225,7 @@ const NomineesView = ({ category, nominees, visibleLimit = null }) => {
   };
 
   return (
-    <div
-      className="min-h-screen w-screen text-white flex flex-col overflow-hidden bg-cover bg-center bg-no-repeat relative animate-fadeIn"
-      style={{ backgroundImage: `url(${assetUrl('images/2.png')})` }}
-    >
-      <div className="absolute inset-0 bg-slate-950/45 pointer-events-none" />
-
+    <div className="min-h-screen w-screen text-white flex flex-col overflow-hidden relative animate-fadeIn">
       <header className="relative z-10 flex-shrink-0 px-6 pt-6 pb-4 flex flex-col items-center text-center">
         <p className="text-sm md:text-lg tracking-[0.35em] uppercase font-bold text-amber-200/90 mb-1">
           Nominados · Premio

@@ -2,7 +2,6 @@
 import { useEffect, useState } from 'react';
 import { Trophy } from 'lucide-react';
 import { supabase } from '../../services/supabase.js';
-import { assetUrl } from '../../utils/assets.js';
 
 const CategoriesView = ({ onBack, onSelectCategory }) => {
   const [categories, setCategories] = useState([]);
@@ -38,12 +37,7 @@ const CategoriesView = ({ onBack, onSelectCategory }) => {
   }
 
   return (
-    <div
-      className="min-h-screen bg-cover bg-center text-white flex flex-col relative animate-fadeIn"
-      style={{ backgroundImage: `url(${assetUrl('images/2.png')})` }}
-    >
-      <div className="absolute inset-0 bg-slate-950/45 pointer-events-none" />
-
+    <div className="min-h-screen text-white flex flex-col relative animate-fadeIn">
       <header className="relative z-10 px-8 pt-8 pb-6 flex flex-col items-center text-center">
         <p className="text-sm md:text-lg font-bold tracking-[0.35em] uppercase text-amber-200/90 mb-2">
           Premiación IEC

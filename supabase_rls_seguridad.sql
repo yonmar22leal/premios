@@ -12,7 +12,8 @@ ALTER TABLE public.nominee_categories ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.presentation_state ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.votes ENABLE ROW LEVEL SECURITY;
 
--- 2. Quitar permisos de escritura al rol público (anon) en tablas de catálogo
+-- 2. Asegurar uso del esquema y quitar escritura al rol público (anon) en tablas de catálogo
+GRANT USAGE ON SCHEMA public TO anon, authenticated;
 REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON public.categories FROM anon;
 REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON public.nominees FROM anon;
 REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON public.nominee_categories FROM anon;

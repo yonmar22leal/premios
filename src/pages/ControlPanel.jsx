@@ -4,10 +4,12 @@ import { Check, Copy, ExternalLink, FolderKanban, QrCode, X } from 'lucide-react
 import { QRCodeSVG } from 'qrcode.react';
 import { supabase } from '../services/supabase.js';
 import { getVoteUrl } from '../utils/assets.js';
+import { getStoredTheme, storeTheme } from '../utils/projectorTheme.js';
 import drumrollSfx from '/audio/drumroll.mp3';
 import winnerSfx from '/audio/winner.mp3';
 import StateInfo from '../components/controlpanel/StateInfo.jsx';
 import CategoryControls from '../components/controlpanel/CategoryControls.jsx';
+import BackgroundSelector from '../components/controlpanel/BackgroundSelector.jsx';
 import NomineeList from '../components/controlpanel/NomineeList.jsx';
 import RevealWinnerButton from '../components/controlpanel/RevealWinnerButton.jsx';
 import Loader from '../components/controlpanel/Loader.jsx';
@@ -27,8 +29,10 @@ const ControlPanel = () => {
   const [copiedLink, setCopiedLink] = useState('');
   const [stepRevealCount, setStepRevealCount] = useState(null);
   const [isAutoStepping, setIsAutoStepping] = useState(false);
+  const [projectorTheme, setProjectorTheme] = useState(getStoredTheme);
 
   const controlChannelRef = useRef(null);
+  const themeRef = useRef(projectorTheme);
 
   const publicVoteUrl = useMemo(() => getVoteUrl(false), []);
 
@@ -85,6 +89,17 @@ const ControlPanel = () => {
     const controlChan = supabase
       .channel('presentation_control')
       .on('broadcast', { event: 'refresh' }, () => {})
+      .on('broadcast', { event: 'request_theme' }, () => {
+        // El proyector acaba de conectarse: le mandamos el fondo elegido
+        const chan = controlChannelRef.current;
+        if (!chan) return;
+        const payload = { theme: themeRef.current };
+        if (typeof chan.httpSend === 'function') {
+          chan.httpSend('set_theme', payload).catch(() => {});
+        } else {
+          chan.send({ type: 'broadcast', event: 'set_theme', payload });
+        }
+      })
       .subscribe();
 
     controlChannelRef.current = controlChan;
@@ -244,6 +259,14 @@ const ControlPanel = () => {
     },
     [state, sendControlBroadcast]
   );
+
+  // Cambiar el fondo del proyector en vivo
+  const changeProjectorTheme = async (themeId) => {
+    themeRef.current = themeId;
+    setProjectorTheme(themeId);
+    storeTheme(themeId);
+    await sendControlBroadcast('set_theme', { theme: themeId });
+  };
 
   // Presentar nominado en proyector
   const presentNominee = async (nominee) => {
@@ -486,6 +509,8 @@ const ControlPanel = () => {
           state={state}
           updateState={updateState}
         />
+
+        <BackgroundSelector value={projectorTheme} onChange={changeProjectorTheme} />
 
         {state.current_category_id && (
           <>
