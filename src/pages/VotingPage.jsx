@@ -149,9 +149,15 @@ const VotingPage = ({ isAdmin = false }) => {
     setMessage('');
     setErrorMsg('');
 
-    const ok = await markCategoryVoted(selectedCategoryId, selectedNomineeId);
+    const result = await markCategoryVoted(selectedCategoryId, selectedNomineeId);
 
-    if (!ok) {
+    if (!result.ok && result.duplicate) {
+      setAlreadyVoted(true);
+      if (result.existingNomineeId !== null) {
+        setVotedNomineeId(result.existingNomineeId);
+      }
+      setMessage('Ya se registró un voto desde este dispositivo en esta categoría.');
+    } else if (!result.ok) {
       setErrorMsg('No se pudo registrar tu voto. Intenta de nuevo.');
     } else {
       setAlreadyVoted(true);
@@ -221,17 +227,19 @@ const VotingPage = ({ isAdmin = false }) => {
           loadingCategories={loadingCategories}
         />
 
-        {alreadyVoted && votedNominee && (
+        {alreadyVoted && (votedNominee || message) && (
           <div className="rounded-2xl bg-emerald-950/65 border border-emerald-400/45 p-4 flex items-center gap-3 shadow-lg animate-fadeIn">
             <CheckCircle2 className="w-6 h-6 text-emerald-400 shrink-0" />
             <div>
               <p className="text-sm font-bold text-emerald-200">
                 {message || '¡Tu voto ya fue registrado!'}
               </p>
-              <p className="text-xs text-emerald-100/80 mt-0.5">
-                Votaste por <span className="font-bold text-white">{votedNominee.name}</span>.
-                Espera al siguiente premio en la pantalla principal.
-              </p>
+              {votedNominee && (
+                <p className="text-xs text-emerald-100/80 mt-0.5">
+                  Votaste por <span className="font-bold text-white">{votedNominee.name}</span>.
+                  Espera al siguiente premio en la pantalla principal.
+                </p>
+              )}
             </div>
           </div>
         )}

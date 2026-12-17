@@ -93,7 +93,17 @@ CREATE POLICY "Control panel update presentation_state"
     AND current_view IN ('title', 'category', 'nominees', 'voting', 'results', 'winner')
   );
 
--- 8. Políticas limpias para votes
+-- 8. Políticas y restricciones anti-duplicados para votes
+ALTER TABLE public.votes
+  ADD COLUMN IF NOT EXISTS device_fp text;
+
+CREATE UNIQUE INDEX IF NOT EXISTS votes_unique_category_user_idx
+  ON public.votes (category_id, user_id);
+
+CREATE UNIQUE INDEX IF NOT EXISTS votes_unique_category_device_fp_idx
+  ON public.votes (category_id, device_fp)
+  WHERE device_fp IS NOT NULL;
+
 DROP POLICY IF EXISTS "Allow anonymous read votes" ON public.votes;
 DROP POLICY IF EXISTS "Allow anonymous vote insert" ON public.votes;
 DROP POLICY IF EXISTS "Clientes pueden leer votos" ON public.votes;
@@ -117,6 +127,8 @@ CREATE POLICY "Public insert valid votes"
     category_id IS NOT NULL
     AND nominee_id IS NOT NULL
     AND user_id IS NOT NULL
+    AND device_fp IS NOT NULL
+    AND char_length(device_fp) >= 16
   );
 
 CREATE POLICY "Control panel delete votes"
