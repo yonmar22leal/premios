@@ -4,9 +4,84 @@
 export const FRAME_W = 750;
 export const FRAME_H = 600;
 export const TOP_POPOUT_PAD = 14;
+export const DEFAULT_CUT_PERCENT = 68;
 
-export const POPOUT_CLIP_POLYGON =
-  'polygon(0% 0%, 100% 0%, 100% 68%, 80.8% 73%, 76.9% 82.5%, 71.1% 90.4%, 63.9% 96.2%, 55.7% 99.4%, 50% 100%, 44.3% 99.4%, 36.1% 96.2%, 28.9% 90.4%, 23.1% 82.5%, 19.2% 73%, 0% 68%)';
+const CIRCLE_CX = 50;
+const CIRCLE_CY = 59.0164;
+const CIRCLE_RX = 32.7869;
+const CIRCLE_RY = 40.9836;
+
+export const POPOUT_CLIP_POLYGON = buildPopoutClipPolygon(DEFAULT_CUT_PERCENT);
+
+/**
+ * Genera el clip-path inferior siguiendo el arco del aro dorado desde `cutPercent` hasta 100%.
+ * Si `cutPercent >= 99`, desactiva el corte ('none').
+ */
+export function buildPopoutClipPolygon(cutPercent = DEFAULT_CUT_PERCENT) {
+  const cut = Math.max(58, Math.min(100, Number(cutPercent) || DEFAULT_CUT_PERCENT));
+  if (cut >= 99) return 'none';
+
+  const circleEdgeAtY = (y) => {
+    const sinT = Math.max(-1, Math.min(1, (y - CIRCLE_CY) / CIRCLE_RY));
+    const cosT = Math.sqrt(Math.max(0, 1 - sinT * sinT));
+    const offset = CIRCLE_RX * cosT;
+    return {
+      left: Number((CIRCLE_CX - offset).toFixed(1)),
+      right: Number((CIRCLE_CX + offset).toFixed(1)),
+    };
+  };
+
+  const startEdge = circleEdgeAtY(cut);
+  const rightArc = [];
+  const leftArc = [];
+
+  for (let y = Math.ceil(cut + 3); y < 100; y += 3.5) {
+    const edge = circleEdgeAtY(y);
+    const yStr = Number(y.toFixed(1));
+    rightArc.push(`${edge.right}% ${yStr}%`);
+    leftArc.unshift(`${edge.left}% ${yStr}%`);
+  }
+
+  const points = [
+    '0% 0%',
+    '100% 0%',
+    `100% ${cut}%`,
+    `${startEdge.right}% ${cut}%`,
+    ...rightArc,
+    '50% 100%',
+    ...leftArc,
+    `${startEdge.left}% ${cut}%`,
+    `0% ${cut}%`,
+  ];
+
+  return `polygon(${points.join(', ')})`;
+}
+
+/**
+ * Lee el parámetro `?cut=XX` guardado en la URL de la foto (por defecto 68).
+ */
+export function parseCutPercentFromUrl(url) {
+  if (!url || typeof url !== 'string') return DEFAULT_CUT_PERCENT;
+  const match = url.match(/[?&]cut=(\d{2,3})(?:&|#|$)/);
+  if (!match) return DEFAULT_CUT_PERCENT;
+  const val = Number(match[1]);
+  if (Number.isNaN(val)) return DEFAULT_CUT_PERCENT;
+  return Math.max(58, Math.min(100, val));
+}
+
+/**
+ * Adjunta o actualiza `?cut=XX` en una URL HTTP/HTTPS si difiere del valor estándar.
+ */
+export function withCutPercentInUrl(url, cutPercent) {
+  if (!url || typeof url !== 'string' || url.startsWith('data:')) return url;
+  const cleanUrl = url.replace(/([?&])cut=\d{2,3}(&?)/g, (_, sep, trail) =>
+    sep === '?' && trail ? '?' : trail ? sep : ''
+  );
+  const normalizedCut = Math.round(Math.max(58, Math.min(100, cutPercent)));
+  if (normalizedCut === DEFAULT_CUT_PERCENT) return cleanUrl;
+  const joiner = cleanUrl.includes('?') ? '&' : '?';
+  return `${cleanUrl}${joiner}cut=${normalizedCut}`;
+}
 
 /**
  * Carga una imagen desde File, Blob o URL (con CORS anónimo si es remota).
@@ -173,7 +248,40 @@ export function computeFramePlacement(cropW, cropH, { zoom = 1, panX = 0, panY =
 }
 
 /**
- * Renderiza el recorte con zoom/desplazamiento sobre el lienzo 750x600 y devuelve WebP + DataURL.
+ * Dibuja el recorte con zoom, posición y rotación en cualquier contexto Canvas 2D 750x600.
+ */
+export function drawFramedCutout(ctx, analysis, transform = {}) {
+  if (!ctx || !analysis?.canvas) return;
+  const { crop } = analysis;
+  const { dx, dy, drawW, drawH } = computeFramePlacement(
+    crop.width,
+    crop.height,
+    transform
+  );
+  const rotation = Number(transform.rotation || 0);
+
+  ctx.clearRect(0, 0, FRAME_W, FRAME_H);
+  ctx.save();
+  ctx.translate(dx + drawW / 2, dy + drawH / 2);
+  if (rotation !== 0) {
+    ctx.rotate((rotation * Math.PI) / 180);
+  }
+  ctx.drawImage(
+    analysis.canvas,
+    crop.x,
+    crop.y,
+    crop.width,
+    crop.height,
+    -drawW / 2,
+    -drawH / 2,
+    drawW,
+    drawH
+  );
+  ctx.restore();
+}
+
+/**
+ * Renderiza el recorte con zoom/desplazamiento/rotación sobre 750x600 y devuelve WebP + DataURL.
  */
 export function renderFramedCutout(analysis, transform = {}) {
   return new Promise((resolve, reject) => {
@@ -181,13 +289,6 @@ export function renderFramedCutout(analysis, transform = {}) {
       reject(new Error('Canvas no disponible'));
       return;
     }
-
-    const { crop } = analysis;
-    const { dx, dy, drawW, drawH } = computeFramePlacement(
-      crop.width,
-      crop.height,
-      transform
-    );
 
     const out = document.createElement('canvas');
     out.width = FRAME_W;
@@ -198,18 +299,7 @@ export function renderFramedCutout(analysis, transform = {}) {
       return;
     }
 
-    ctx.clearRect(0, 0, FRAME_W, FRAME_H);
-    ctx.drawImage(
-      analysis.canvas,
-      crop.x,
-      crop.y,
-      crop.width,
-      crop.height,
-      dx,
-      dy,
-      drawW,
-      drawH
-    );
+    drawFramedCutout(ctx, analysis, transform);
 
     const mime = 'image/webp';
     out.toBlob(

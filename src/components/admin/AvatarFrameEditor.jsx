@@ -9,24 +9,27 @@ import {
   Minus,
   Plus,
   RotateCcw,
+  RotateCw,
   Scissors,
   Sparkles,
   ZoomIn,
 } from 'lucide-react';
 import {
+  DEFAULT_CUT_PERCENT,
   FRAME_H,
   FRAME_W,
-  POPOUT_CLIP_POLYGON,
   analyzeImageCutout,
-  computeFramePlacement,
+  buildPopoutClipPolygon,
+  drawFramedCutout,
   loadEditableImage,
+  parseCutPercentFromUrl,
   renderFramedCutout,
 } from '../../utils/cutoutFraming.js';
 import { mediaUrl } from '../../utils/assets.js';
 
 /**
  * Editor visual que replica el div real de la tarjeta del proyector (NomineesView + PopoutAvatar).
- * Permite ampliar, encoger y arrastrar la foto viendo en vivo cómo quedará en pantalla.
+ * Permite ampliar, encoger, girar, mover y bajar/subir la línea de corte inferior.
  */
 const AvatarFrameEditor = ({
   editorRef,
@@ -48,14 +51,21 @@ const AvatarFrameEditor = ({
   const [zoom, setZoom] = useState(1);
   const [panX, setPanX] = useState(0);
   const [panY, setPanY] = useState(0);
+  const [coarseRot, setCoarseRot] = useState(0);
+  const [fineRot, setFineRot] = useState(0);
+  const [cutPercent, setCutPercent] = useState(DEFAULT_CUT_PERCENT);
+  const [initialCutPercent, setInitialCutPercent] = useState(DEFAULT_CUT_PERCENT);
   const [dirty, setDirty] = useState(false);
 
   const resolvedUrl = imgUrl ? mediaUrl(imgUrl) : '';
+  const totalRotation = coarseRot + fineRot;
 
   useEffect(() => {
     let active = true;
 
     const load = async () => {
+      const parsedCut = parseCutPercentFromUrl(imgUrl);
+
       if (!resolvedUrl) {
         if (active) {
           setAnalysis(null);
@@ -63,6 +73,10 @@ const AvatarFrameEditor = ({
           setZoom(1);
           setPanX(0);
           setPanY(0);
+          setCoarseRot(0);
+          setFineRot(0);
+          setCutPercent(DEFAULT_CUT_PERCENT);
+          setInitialCutPercent(DEFAULT_CUT_PERCENT);
           setDirty(false);
         }
         return;
@@ -74,6 +88,10 @@ const AvatarFrameEditor = ({
         setZoom(1);
         setPanX(0);
         setPanY(0);
+        setCoarseRot(0);
+        setFineRot(0);
+        setCutPercent(parsedCut);
+        setInitialCutPercent(parsedCut);
         setDirty(false);
       }
 
@@ -97,7 +115,7 @@ const AvatarFrameEditor = ({
     return () => {
       active = false;
     };
-  }, [resolvedUrl]);
+  }, [resolvedUrl, imgUrl]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -105,26 +123,13 @@ const AvatarFrameEditor = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const { crop } = analysis;
-    const { dx, dy, drawW, drawH } = computeFramePlacement(crop.width, crop.height, {
+    drawFramedCutout(ctx, analysis, {
       zoom,
       panX,
       panY,
+      rotation: totalRotation,
     });
-
-    ctx.clearRect(0, 0, FRAME_W, FRAME_H);
-    ctx.drawImage(
-      analysis.canvas,
-      crop.x,
-      crop.y,
-      crop.width,
-      crop.height,
-      dx,
-      dy,
-      drawW,
-      drawH
-    );
-  }, [analysis, zoom, panX, panY]);
+  }, [analysis, zoom, panX, panY, totalRotation]);
 
   const applyCurrentFraming = async () => {
     if (!analysis) return null;
@@ -134,8 +139,15 @@ const AvatarFrameEditor = ({
         zoom,
         panX,
         panY,
+        rotation: totalRotation,
       });
-      const savedUrl = await onApplyFraming?.({ blob, dataUrl, mime });
+      const savedUrl = await onApplyFraming?.({
+        blob,
+        dataUrl,
+        mime,
+        cutPercent,
+      });
+      setInitialCutPercent(cutPercent);
       setDirty(false);
       return savedUrl || dataUrl || null;
     } catch (err) {
@@ -148,7 +160,11 @@ const AvatarFrameEditor = ({
   };
 
   useImperativeHandle(editorRef, () => ({
-    hasPendingChanges: () => Boolean(analysis && (dirty || analysis.needsTrim)),
+    hasPendingChanges: () =>
+      Boolean(
+        analysis &&
+          (dirty || analysis.needsTrim || cutPercent !== initialCutPercent)
+      ),
     applyFraming: applyCurrentFraming,
   }));
 
@@ -168,7 +184,7 @@ const AvatarFrameEditor = ({
       setPanX(0);
       setPanY(0);
       setDirty(true);
-      onStatusNote?.('Fondo eliminado. Amplía/mueve la foto en la tarjeta y guarda.');
+      onStatusNote?.('Fondo eliminado. Ajusta tamaño/giro/corte y guarda.');
     } catch (err) {
       console.error(err);
       onStatusNote?.('No se pudo quitar el fondo a esta imagen.');
@@ -205,10 +221,14 @@ const AvatarFrameEditor = ({
   };
 
   const adjustZoom = (delta) => {
-    setZoom((prev) => {
-      const next = Math.min(3, Math.max(0.5, Number((prev + delta).toFixed(2))));
-      return next;
-    });
+    setZoom((prev) =>
+      Math.min(3, Math.max(0.5, Number((prev + delta).toFixed(2))))
+    );
+    setDirty(true);
+  };
+
+  const rotateQuarter = (deltaDeg) => {
+    setCoarseRot((prev) => (prev + deltaDeg + 360) % 360);
     setDirty(true);
   };
 
@@ -222,13 +242,20 @@ const AvatarFrameEditor = ({
     setZoom(1);
     setPanX(0);
     setPanY(0);
+    setCoarseRot(0);
+    setFineRot(0);
+    setCutPercent(DEFAULT_CUT_PERCENT);
     setDirty(true);
   };
 
   if (!resolvedUrl) return null;
 
   const isBusy = loading || removingBg || applying || disabled;
-  const canApply = Boolean(analysis && (dirty || analysis.needsTrim));
+  const canApply = Boolean(
+    analysis &&
+      (dirty || analysis.needsTrim || cutPercent !== initialCutPercent)
+  );
+  const clipPolygon = buildPopoutClipPolygon(cutPercent);
 
   return (
     <div className="rounded-2xl bg-slate-950/80 border border-amber-300/30 p-4 space-y-3.5">
@@ -239,7 +266,7 @@ const AvatarFrameEditor = ({
             Vista previa real de cómo saldrá en la pantalla
           </p>
           <p className="text-[11px] text-slate-300">
-            Arrastra dentro de la tarjeta y usa el zoom para ampliar o encoger la foto.
+            Arrastra dentro de la tarjeta y ajusta tamaño, giro o corte inferior.
           </p>
         </div>
 
@@ -262,7 +289,7 @@ const AvatarFrameEditor = ({
             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-slate-200 text-[11px] font-semibold transition disabled:opacity-50"
           >
             <RotateCcw className="w-3 h-3" />
-            Auto-centrar
+            Restablecer
           </button>
         </div>
       </div>
@@ -279,9 +306,7 @@ const AvatarFrameEditor = ({
             onPointerCancel={handlePointerUp}
             className="px-6 py-4 rounded-2xl bg-[radial-gradient(ellipse_at_top,rgba(127,29,29,0.55),rgba(15,23,42,0.95)_70%)] border border-amber-300/15 flex items-center justify-center touch-none select-none cursor-grab active:cursor-grabbing shrink-0 relative"
           >
-            {/* Tarjeta exacta del proyector */}
             <div className="w-[200px] rounded-3xl bg-slate-950/65 backdrop-blur-md border border-amber-300/30 shadow-[0_12px_35px_rgba(0,0,0,0.65)] flex flex-col items-center justify-between px-4 pb-4 pt-9">
-              {/* PopoutAvatar exacto (w-40 h-40 = 160px) */}
               <div className="relative w-40 h-40 shrink-0 mb-3">
                 <div className="absolute inset-0 rounded-full border-4 border-amber-300/85 shadow-[0_0_25px_rgba(251,191,36,0.28)] bg-[radial-gradient(circle_at_top,rgba(251,191,36,0.28),rgba(127,29,29,0.55)_55%,rgba(2,6,23,0.95))]" />
                 <div
@@ -291,7 +316,7 @@ const AvatarFrameEditor = ({
                     width: '152.5%',
                     height: '122%',
                     bottom: '3px',
-                    clipPath: POPOUT_CLIP_POLYGON,
+                    clipPath: clipPolygon,
                   }}
                 >
                   <canvas
@@ -317,17 +342,17 @@ const AvatarFrameEditor = ({
             )}
           </div>
 
-          {/* Controles para ampliar / encoger / mover */}
-          <div className="flex-1 w-full space-y-3.5">
-            <div className="space-y-1.5">
+          {/* Controles: Tamaño, Girar, Corte inferior, Posición */}
+          <div className="flex-1 w-full space-y-3">
+            {/* Tamaño */}
+            <div className="space-y-1">
               <div className="flex items-center justify-between text-xs">
                 <span className="text-slate-300 font-semibold flex items-center gap-1.5">
                   <ZoomIn className="w-3.5 h-3.5 text-amber-300" />
-                  Tamaño (ampliar / encoger)
+                  Tamaño
                 </span>
                 <span className="text-amber-200 font-bold">{Math.round(zoom * 100)}%</span>
               </div>
-
               <div className="flex items-center gap-2">
                 <button
                   type="button"
@@ -363,8 +388,83 @@ const AvatarFrameEditor = ({
               </div>
             </div>
 
-            {/* Controles finos de posición */}
-            <div className="flex items-center justify-between gap-2 rounded-xl bg-slate-900/90 border border-white/10 px-3 py-2">
+            {/* Girar */}
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-slate-300 font-semibold flex items-center gap-1.5">
+                  <RotateCw className="w-3.5 h-3.5 text-amber-300" />
+                  Girar foto
+                </span>
+                <span className="text-amber-200 font-bold">
+                  {totalRotation > 180 ? totalRotation - 360 : totalRotation}°
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isBusy || !analysis}
+                  onClick={() => rotateQuarter(-90)}
+                  title="Girar 90° izquierda"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs text-white disabled:opacity-40"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  90°
+                </button>
+                <input
+                  type="range"
+                  min="-45"
+                  max="45"
+                  step="1"
+                  disabled={isBusy || !analysis}
+                  value={fineRot}
+                  onChange={(e) => {
+                    setFineRot(Number(e.target.value));
+                    setDirty(true);
+                  }}
+                  className="flex-1 accent-amber-400 cursor-pointer"
+                />
+                <button
+                  type="button"
+                  disabled={isBusy || !analysis}
+                  onClick={() => rotateQuarter(90)}
+                  title="Girar 90° derecha"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs text-white disabled:opacity-40"
+                >
+                  90°
+                  <RotateCw className="w-3 h-3" />
+                </button>
+              </div>
+            </div>
+
+            {/* Bajar / subir corte lateral inferior */}
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-slate-300 font-semibold flex items-center gap-1.5">
+                  <Scissors className="w-3.5 h-3.5 text-amber-300" />
+                  Bajar corte del borde
+                </span>
+                <span className="text-amber-200 font-bold">
+                  {cutPercent >= 99 ? 'Sin corte' : `${cutPercent}%`}
+                </span>
+              </div>
+              <input
+                type="range"
+                min="62"
+                max="100"
+                step="1"
+                disabled={isBusy || !analysis}
+                value={cutPercent}
+                onChange={(e) => setCutPercent(Number(e.target.value))}
+                className="w-full accent-amber-400 cursor-pointer"
+              />
+              <div className="flex justify-between text-[10px] text-slate-400">
+                <span>Más arriba (62%)</span>
+                <span>Más abajo / libre (100%)</span>
+              </div>
+            </div>
+
+            {/* Mover posición */}
+            <div className="flex items-center justify-between gap-2 rounded-xl bg-slate-900/90 border border-white/10 px-3 py-1.5">
               <span className="text-[11px] text-slate-300 font-semibold">
                 Mover posición
               </span>

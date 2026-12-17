@@ -1,8 +1,9 @@
 import { User } from 'lucide-react';
 import { mediaUrl } from '../utils/assets.js';
-
-const POPOUT_CLIP_POLYGON =
-  'polygon(0% 0%, 100% 0%, 100% 68%, 80.8% 73%, 76.9% 82.5%, 71.1% 90.4%, 63.9% 96.2%, 55.7% 99.4%, 50% 100%, 44.3% 99.4%, 36.1% 96.2%, 28.9% 90.4%, 23.1% 82.5%, 19.2% 73%, 0% 68%)';
+import {
+  buildPopoutClipPolygon,
+  parseCutPercentFromUrl,
+} from '../utils/cutoutFraming.js';
 
 /**
  * Avatar circular donde el recorte de la persona sobresale por arriba y por los lados
@@ -19,6 +20,7 @@ const PopoutAvatar = ({
   className = '',
 }) => {
   const resolvedSrc = src ? mediaUrl(src) : '';
+  const clipPolygon = buildPopoutClipPolygon(parseCutPercentFromUrl(resolvedSrc));
 
   return (
     <div className={`relative shrink-0 select-none ${sizeClass} ${className}`}>
@@ -35,7 +37,7 @@ const PopoutAvatar = ({
             width: '152.5%',
             height: '122%',
             bottom: '3px',
-            clipPath: POPOUT_CLIP_POLYGON,
+            clipPath: clipPolygon,
           }}
         >
           <img

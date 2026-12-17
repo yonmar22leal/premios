@@ -21,9 +21,11 @@ import {
 import { supabase } from '../services/supabase.js';
 import { AVAILABLE_CUTOUTS, mediaUrl } from '../utils/assets.js';
 import {
+  DEFAULT_CUT_PERCENT,
   analyzeImageCutout,
   loadEditableImage,
   renderFramedCutout,
+  withCutPercentInUrl,
 } from '../utils/cutoutFraming.js';
 import AvatarFrameEditor from '../components/admin/AvatarFrameEditor.jsx';
 import Loader from '../components/controlpanel/Loader.jsx';
@@ -373,7 +375,14 @@ const AdminManager = () => {
     return { ...data, bgRemoved, bgFallback, trimmedTransparent: false };
   };
 
-  const uploadProcessedPhoto = async ({ blob, dataUrl, mime, nameHint = 'nominado', noteText = '' }) => {
+  const uploadProcessedPhoto = async ({
+    blob,
+    dataUrl,
+    mime,
+    cutPercent = DEFAULT_CUT_PERCENT,
+    nameHint = 'nominado',
+    noteText = '',
+  }) => {
     const safeName = (nomineeModal?.name || nameHint || 'nominado')
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
@@ -389,11 +398,12 @@ const AdminManager = () => {
         .from('nominados')
         .getPublicUrl(filePath);
       if (pub?.publicUrl) {
+        const finalUrl = withCutPercentInUrl(pub.publicUrl, cutPercent);
         setNomineeModal((prev) =>
-          prev ? { ...prev, img_url: pub.publicUrl } : prev
+          prev ? { ...prev, img_url: finalUrl } : prev
         );
         if (noteText) setPhotoUploadNote(noteText);
-        return pub.publicUrl;
+        return finalUrl;
       }
     }
 
@@ -1216,11 +1226,12 @@ const AdminManager = () => {
                 nomineeName={nomineeModal.name}
                 disabled={uploadingPhoto || savingNominee}
                 onStatusNote={setPhotoUploadNote}
-                onApplyFraming={({ blob, dataUrl, mime }) =>
+                onApplyFraming={({ blob, dataUrl, mime, cutPercent }) =>
                   uploadProcessedPhoto({
                     blob,
                     dataUrl,
                     mime,
+                    cutPercent,
                     nameHint: nomineeModal.name,
                     noteText: 'Encuadre actualizado y guardado en Supabase Storage.',
                   })
