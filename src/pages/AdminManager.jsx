@@ -52,6 +52,7 @@ const AdminManager = () => {
   const [nomineeModal, setNomineeModal] = useState(null); // { mode: 'create' | 'edit', id?, name, img_url, video_url }
   const [savingNominee, setSavingNominee] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [autoRemoveBg, setAutoRemoveBg] = useState(true);
   const [photoUploadNote, setPhotoUploadNote] = useState('');
 
   // Modal confirmación de borrado
@@ -298,27 +299,104 @@ const AdminManager = () => {
   };
 
   // --- Subida de foto desde el equipo/celular ---
-  const processImageForUpload = (file) =>
-    new Promise((resolve, reject) => {
-      const objectUrl = URL.createObjectURL(file);
+  const processImageForUpload = async (file, cutBackground) => {
+    let sourceBlob = file;
+    let bgRemoved = false;
+    let bgFallback = false;
+
+    if (cutBackground) {
+      try {
+        const { removeBackground } = await import('@imgly/background-removal');
+        sourceBlob = await removeBackground(file);
+        bgRemoved = true;
+      } catch (bgErr) {
+        console.warn('No se pudo quitar el fondo automáticamente:', bgErr);
+        sourceBlob = file;
+        bgFallback = true;
+      }
+    }
+
+    return new Promise((resolve, reject) => {
+      const objectUrl = URL.createObjectURL(sourceBlob);
       const img = new Image();
       img.onload = () => {
         URL.revokeObjectURL(objectUrl);
-        const maxW = 700;
-        const maxH = 840;
-        const ratio = Math.min(1, maxW / img.width, maxH / img.height);
-        const w = Math.max(1, Math.round(img.width * ratio));
-        const h = Math.max(1, Math.round(img.height * ratio));
 
         const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
         const ctx = canvas.getContext('2d');
         if (!ctx) {
           reject(new Error('Canvas no disponible'));
           return;
         }
-        ctx.drawImage(img, 0, 0, w, h);
+
+        let placedCutout = false;
+        if (bgRemoved) {
+          const preScale = Math.min(1, 1200 / Math.max(img.width, img.height));
+          const tmpW = Math.max(1, Math.round(img.width * preScale));
+          const tmpH = Math.max(1, Math.round(img.height * preScale));
+          const tmpCanvas = document.createElement('canvas');
+          tmpCanvas.width = tmpW;
+          tmpCanvas.height = tmpH;
+          const tmpCtx = tmpCanvas.getContext('2d');
+
+          if (tmpCtx) {
+            tmpCtx.drawImage(img, 0, 0, tmpW, tmpH);
+            const { data } = tmpCtx.getImageData(0, 0, tmpW, tmpH);
+            let minX = tmpW;
+            let minY = tmpH;
+            let maxX = -1;
+            let maxY = -1;
+
+            for (let y = 0; y < tmpH; y += 1) {
+              for (let x = 0; x < tmpW; x += 1) {
+                if (data[(y * tmpW + x) * 4 + 3] > 24) {
+                  if (x < minX) minX = x;
+                  if (x > maxX) maxX = x;
+                  if (y < minY) minY = y;
+                  if (y > maxY) maxY = y;
+                }
+              }
+            }
+
+            if (maxX >= minX && maxY >= minY) {
+              const cropW = maxX - minX + 1;
+              const cropH = maxY - minY + 1;
+              const canvasW = 750;
+              const canvasH = 600; // Proporción 1.25:1 compatible con PopoutAvatar
+              const topPad = 15;
+              const targetH = canvasH - topPad;
+
+              let scale = targetH / cropH;
+              let drawW = Math.round(cropW * scale);
+              let drawH = targetH;
+              if (drawW > canvasW) {
+                scale = canvasW / cropW;
+                drawW = canvasW;
+                drawH = Math.round(cropH * scale);
+              }
+
+              const dx = Math.round((canvasW - drawW) / 2);
+              const dy = canvasH - drawH;
+
+              canvas.width = canvasW;
+              canvas.height = canvasH;
+              ctx.clearRect(0, 0, canvasW, canvasH);
+              ctx.drawImage(tmpCanvas, minX, minY, cropW, cropH, dx, dy, drawW, drawH);
+              placedCutout = true;
+            }
+          }
+        }
+
+        if (!placedCutout) {
+          const maxW = 700;
+          const maxH = 840;
+          const ratio = Math.min(1, maxW / img.width, maxH / img.height);
+          const w = Math.max(1, Math.round(img.width * ratio));
+          const h = Math.max(1, Math.round(img.height * ratio));
+          canvas.width = w;
+          canvas.height = h;
+          ctx.drawImage(img, 0, 0, w, h);
+        }
 
         const mime = 'image/webp';
         canvas.toBlob(
@@ -329,7 +407,7 @@ const AdminManager = () => {
             }
             const reader = new FileReader();
             reader.onloadend = () => {
-              resolve({ blob, dataUrl: reader.result, mime });
+              resolve({ blob, dataUrl: reader.result, mime, bgRemoved, bgFallback });
             };
             reader.onerror = () => reject(new Error('Error leyendo imagen'));
             reader.readAsDataURL(blob);
@@ -344,6 +422,7 @@ const AdminManager = () => {
       };
       img.src = objectUrl;
     });
+  };
 
   const handlePhotoUpload = async (e) => {
     const file = e.target.files?.[0];
@@ -351,10 +430,15 @@ const AdminManager = () => {
     if (!file) return;
 
     setUploadingPhoto(true);
-    setPhotoUploadNote('');
+    setPhotoUploadNote(
+      autoRemoveBg
+        ? 'Quitando fondo y procesando (la primera vez puede tardar unos segundos)...'
+        : 'Procesando y subiendo foto...'
+    );
 
     try {
-      const { blob, dataUrl, mime } = await processImageForUpload(file);
+      const { blob, dataUrl, mime, bgRemoved, bgFallback } =
+        await processImageForUpload(file, autoRemoveBg);
       const safeName = (nomineeModal?.name || file.name || 'nominado')
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '-')
@@ -365,6 +449,12 @@ const AdminManager = () => {
         .from('nominados')
         .upload(filePath, blob, { upsert: true, contentType: mime });
 
+      const cutSuffix = bgRemoved
+        ? ' (fondo recortado automáticamente)'
+        : bgFallback
+          ? ' (sin recorte automático de fondo)'
+          : '';
+
       if (!upErr) {
         const { data: pub } = supabase.storage
           .from('nominados')
@@ -373,7 +463,7 @@ const AdminManager = () => {
           setNomineeModal((prev) =>
             prev ? { ...prev, img_url: pub.publicUrl } : prev
           );
-          setPhotoUploadNote('Foto subida a Supabase Storage.');
+          setPhotoUploadNote(`Foto subida a Supabase Storage${cutSuffix}.`);
           return;
         }
       }
@@ -381,7 +471,7 @@ const AdminManager = () => {
       // Respaldo automático si aún no existe el bucket "nominados"
       setNomineeModal((prev) => (prev ? { ...prev, img_url: dataUrl } : prev));
       setPhotoUploadNote(
-        'Foto cargada y optimizada. Ya puedes guardar el participante.'
+        `Foto cargada y optimizada${cutSuffix}. Ya puedes guardar el participante.`
       );
     } catch (err) {
       console.error(err);
@@ -1112,25 +1202,41 @@ const AdminManager = () => {
             </div>
 
             {/* Subir foto desde dispositivo */}
-            <div className="rounded-2xl bg-slate-950/60 border border-amber-300/25 p-3.5 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <p className="text-xs font-bold text-amber-200">
-                  ¿Foto nueva desde tu PC o celular?
-                </p>
-                <p className="text-[11px] text-slate-300">
-                  {photoUploadNote || 'Sube una imagen JPG, PNG o WebP y se aplicará directo.'}
-                </p>
+            <div className="rounded-2xl bg-slate-950/60 border border-amber-300/25 p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-bold text-amber-200">
+                    ¿Foto nueva desde tu PC o celular?
+                  </p>
+                  <p className="text-[11px] text-slate-300">
+                    {photoUploadNote || 'Sube una imagen JPG, PNG o WebP y se aplicará directo.'}
+                  </p>
+                </div>
+                <label className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-bold cursor-pointer transition shrink-0">
+                  <Upload className="w-4 h-4" />
+                  {uploadingPhoto
+                    ? autoRemoveBg
+                      ? 'Recortando...'
+                      : 'Subiendo...'
+                    : 'Subir foto'}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    disabled={uploadingPhoto}
+                    onChange={handlePhotoUpload}
+                    className="hidden"
+                  />
+                </label>
               </div>
-              <label className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-bold cursor-pointer transition shrink-0">
-                <Upload className="w-4 h-4" />
-                {uploadingPhoto ? 'Subiendo...' : 'Subir foto'}
+              <label className="inline-flex items-center gap-2 text-xs text-slate-200 cursor-pointer select-none">
                 <input
-                  type="file"
-                  accept="image/*"
+                  type="checkbox"
+                  checked={autoRemoveBg}
                   disabled={uploadingPhoto}
-                  onChange={handlePhotoUpload}
-                  className="hidden"
+                  onChange={(e) => setAutoRemoveBg(e.target.checked)}
+                  className="rounded border-slate-600 bg-slate-900 text-amber-400 focus:ring-amber-400"
                 />
+                Quitar fondo automáticamente (ideal para efecto 3D en el círculo)
               </label>
             </div>
 
