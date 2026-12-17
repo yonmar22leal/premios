@@ -2,7 +2,7 @@ import { User } from 'lucide-react';
 import { mediaUrl } from '../utils/assets.js';
 import {
   buildPopoutClipPolygon,
-  parseCutPercentFromUrl,
+  parseFramingFromUrl,
 } from '../utils/cutoutFraming.js';
 
 /**
@@ -20,7 +20,8 @@ const PopoutAvatar = ({
   className = '',
 }) => {
   const resolvedSrc = src ? mediaUrl(src) : '';
-  const clipPolygon = buildPopoutClipPolygon(parseCutPercentFromUrl(resolvedSrc));
+  const { cutPercent, curvePercent } = parseFramingFromUrl(resolvedSrc);
+  const clipPolygon = buildPopoutClipPolygon(cutPercent, curvePercent);
 
   return (
     <div className={`relative shrink-0 select-none ${sizeClass} ${className}`}>

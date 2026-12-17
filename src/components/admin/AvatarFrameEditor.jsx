@@ -15,6 +15,7 @@ import {
   ZoomIn,
 } from 'lucide-react';
 import {
+  DEFAULT_CURVE_PERCENT,
   DEFAULT_CUT_PERCENT,
   FRAME_H,
   FRAME_W,
@@ -22,7 +23,7 @@ import {
   buildPopoutClipPolygon,
   drawFramedCutout,
   loadEditableImage,
-  parseCutPercentFromUrl,
+  parseFramingFromUrl,
   renderFramedCutout,
 } from '../../utils/cutoutFraming.js';
 import { mediaUrl } from '../../utils/assets.js';
@@ -55,6 +56,8 @@ const AvatarFrameEditor = ({
   const [fineRot, setFineRot] = useState(0);
   const [cutPercent, setCutPercent] = useState(DEFAULT_CUT_PERCENT);
   const [initialCutPercent, setInitialCutPercent] = useState(DEFAULT_CUT_PERCENT);
+  const [curvePercent, setCurvePercent] = useState(DEFAULT_CURVE_PERCENT);
+  const [initialCurvePercent, setInitialCurvePercent] = useState(DEFAULT_CURVE_PERCENT);
   const [dirty, setDirty] = useState(false);
 
   const resolvedUrl = imgUrl ? mediaUrl(imgUrl) : '';
@@ -64,7 +67,8 @@ const AvatarFrameEditor = ({
     let active = true;
 
     const load = async () => {
-      const parsedCut = parseCutPercentFromUrl(imgUrl);
+      const { cutPercent: parsedCut, curvePercent: parsedCurve } =
+        parseFramingFromUrl(imgUrl);
 
       if (!resolvedUrl) {
         if (active) {
@@ -77,6 +81,8 @@ const AvatarFrameEditor = ({
           setFineRot(0);
           setCutPercent(DEFAULT_CUT_PERCENT);
           setInitialCutPercent(DEFAULT_CUT_PERCENT);
+          setCurvePercent(DEFAULT_CURVE_PERCENT);
+          setInitialCurvePercent(DEFAULT_CURVE_PERCENT);
           setDirty(false);
         }
         return;
@@ -92,6 +98,8 @@ const AvatarFrameEditor = ({
         setFineRot(0);
         setCutPercent(parsedCut);
         setInitialCutPercent(parsedCut);
+        setCurvePercent(parsedCurve);
+        setInitialCurvePercent(parsedCurve);
         setDirty(false);
       }
 
@@ -146,8 +154,10 @@ const AvatarFrameEditor = ({
         dataUrl,
         mime,
         cutPercent,
+        curvePercent,
       });
       setInitialCutPercent(cutPercent);
+      setInitialCurvePercent(curvePercent);
       setDirty(false);
       return savedUrl || dataUrl || null;
     } catch (err) {
@@ -163,7 +173,10 @@ const AvatarFrameEditor = ({
     hasPendingChanges: () =>
       Boolean(
         analysis &&
-          (dirty || analysis.needsTrim || cutPercent !== initialCutPercent)
+          (dirty ||
+            analysis.needsTrim ||
+            cutPercent !== initialCutPercent ||
+            curvePercent !== initialCurvePercent)
       ),
     applyFraming: applyCurrentFraming,
   }));
@@ -245,6 +258,7 @@ const AvatarFrameEditor = ({
     setCoarseRot(0);
     setFineRot(0);
     setCutPercent(DEFAULT_CUT_PERCENT);
+    setCurvePercent(DEFAULT_CURVE_PERCENT);
     setDirty(true);
   };
 
@@ -253,9 +267,12 @@ const AvatarFrameEditor = ({
   const isBusy = loading || removingBg || applying || disabled;
   const canApply = Boolean(
     analysis &&
-      (dirty || analysis.needsTrim || cutPercent !== initialCutPercent)
+      (dirty ||
+        analysis.needsTrim ||
+        cutPercent !== initialCutPercent ||
+        curvePercent !== initialCurvePercent)
   );
-  const clipPolygon = buildPopoutClipPolygon(cutPercent);
+  const clipPolygon = buildPopoutClipPolygon(cutPercent, curvePercent);
 
   return (
     <div className="rounded-2xl bg-slate-950/80 border border-amber-300/30 p-4 space-y-3.5">
@@ -462,6 +479,39 @@ const AvatarFrameEditor = ({
                 <span>Más abajo / libre (100%)</span>
               </div>
             </div>
+
+            {/* Curvar corte */}
+            {cutPercent < 99 && (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-slate-300 font-semibold">
+                    Curvar corte
+                  </span>
+                  <span className="text-amber-200 font-bold">
+                    {curvePercent === 0
+                      ? 'Recto (0%)'
+                      : curvePercent < 0
+                        ? `Arriba (${curvePercent}%)`
+                        : `Abajo (+${curvePercent}%)`}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min="-25"
+                  max="25"
+                  step="1"
+                  disabled={isBusy || !analysis}
+                  value={curvePercent}
+                  onChange={(e) => setCurvePercent(Number(e.target.value))}
+                  className="w-full accent-amber-400 cursor-pointer"
+                />
+                <div className="flex justify-between text-[10px] text-slate-400">
+                  <span>Curva arriba</span>
+                  <span>Recto</span>
+                  <span>Curva abajo</span>
+                </div>
+              </div>
+            )}
 
             {/* Mover posición */}
             <div className="flex items-center justify-between gap-2 rounded-xl bg-slate-900/90 border border-white/10 px-3 py-1.5">

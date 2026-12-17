@@ -21,6 +21,7 @@ import {
 import { supabase } from '../services/supabase.js';
 import { AVAILABLE_CUTOUTS, mediaUrl } from '../utils/assets.js';
 import {
+  DEFAULT_CURVE_PERCENT,
   DEFAULT_CUT_PERCENT,
   analyzeImageCutout,
   loadEditableImage,
@@ -380,6 +381,7 @@ const AdminManager = () => {
     dataUrl,
     mime,
     cutPercent = DEFAULT_CUT_PERCENT,
+    curvePercent = DEFAULT_CURVE_PERCENT,
     nameHint = 'nominado',
     noteText = '',
   }) => {
@@ -398,7 +400,11 @@ const AdminManager = () => {
         .from('nominados')
         .getPublicUrl(filePath);
       if (pub?.publicUrl) {
-        const finalUrl = withCutPercentInUrl(pub.publicUrl, cutPercent);
+        const finalUrl = withCutPercentInUrl(
+          pub.publicUrl,
+          cutPercent,
+          curvePercent
+        );
         setNomineeModal((prev) =>
           prev ? { ...prev, img_url: finalUrl } : prev
         );
@@ -1226,12 +1232,13 @@ const AdminManager = () => {
                 nomineeName={nomineeModal.name}
                 disabled={uploadingPhoto || savingNominee}
                 onStatusNote={setPhotoUploadNote}
-                onApplyFraming={({ blob, dataUrl, mime, cutPercent }) =>
+                onApplyFraming={({ blob, dataUrl, mime, cutPercent, curvePercent }) =>
                   uploadProcessedPhoto({
                     blob,
                     dataUrl,
                     mime,
                     cutPercent,
+                    curvePercent,
                     nameHint: nomineeModal.name,
                     noteText: 'Encuadre actualizado y guardado en Supabase Storage.',
                   })

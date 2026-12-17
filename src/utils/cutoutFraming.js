@@ -5,21 +5,31 @@ export const FRAME_W = 750;
 export const FRAME_H = 600;
 export const TOP_POPOUT_PAD = 14;
 export const DEFAULT_CUT_PERCENT = 68;
+export const DEFAULT_CURVE_PERCENT = 0;
 
 const CIRCLE_CX = 50;
 const CIRCLE_CY = 59.0164;
 const CIRCLE_RX = 32.7869;
 const CIRCLE_RY = 40.9836;
 
-export const POPOUT_CLIP_POLYGON = buildPopoutClipPolygon(DEFAULT_CUT_PERCENT);
+export const POPOUT_CLIP_POLYGON = buildPopoutClipPolygon(
+  DEFAULT_CUT_PERCENT,
+  DEFAULT_CURVE_PERCENT
+);
 
 /**
- * Genera el clip-path inferior siguiendo el arco del aro dorado desde `cutPercent` hasta 100%.
+ * Genera el clip-path inferior siguiendo el arco del aro dorado desde `cutPercent` hasta 100%,
+ * con curvatura opcional en los extremos laterales (`curvePercent` de -25 a +25).
  * Si `cutPercent >= 99`, desactiva el corte ('none').
  */
-export function buildPopoutClipPolygon(cutPercent = DEFAULT_CUT_PERCENT) {
+export function buildPopoutClipPolygon(
+  cutPercent = DEFAULT_CUT_PERCENT,
+  curvePercent = DEFAULT_CURVE_PERCENT
+) {
   const cut = Math.max(58, Math.min(100, Number(cutPercent) || DEFAULT_CUT_PERCENT));
   if (cut >= 99) return 'none';
+
+  const curve = Math.max(-25, Math.min(25, Number(curvePercent) || 0));
 
   const circleEdgeAtY = (y) => {
     const sinT = Math.max(-1, Math.min(1, (y - CIRCLE_CY) / CIRCLE_RY));
@@ -42,45 +52,96 @@ export function buildPopoutClipPolygon(cutPercent = DEFAULT_CUT_PERCENT) {
     leftArc.unshift(`${edge.left}% ${yStr}%`);
   }
 
+  // Puntos curvos para el ala derecha (de x=100% hacia startEdge.right) e izquierda (de startEdge.left hacia x=0%)
+  const rightWing = [];
+  const leftWing = [];
+  if (curve === 0) {
+    rightWing.push(`100% ${cut}%`);
+    leftWing.push(`0% ${cut}%`);
+  } else {
+    const steps = 6;
+    for (let i = steps; i >= 1; i -= 1) {
+      const u = i / steps; // 1 en borde exterior, >0 cerca del círculo
+      const yCurved = Math.max(0, Math.min(100, cut + curve * u * u));
+      const rx = startEdge.right + (100 - startEdge.right) * u;
+      rightWing.push(`${Number(rx.toFixed(1))}% ${Number(yCurved.toFixed(1))}%`);
+    }
+    for (let i = 1; i <= steps; i += 1) {
+      const u = i / steps;
+      const yCurved = Math.max(0, Math.min(100, cut + curve * u * u));
+      const lx = startEdge.left * (1 - u);
+      leftWing.push(`${Number(lx.toFixed(1))}% ${Number(yCurved.toFixed(1))}%`);
+    }
+  }
+
   const points = [
     '0% 0%',
     '100% 0%',
-    `100% ${cut}%`,
+    ...rightWing,
     `${startEdge.right}% ${cut}%`,
     ...rightArc,
     '50% 100%',
     ...leftArc,
     `${startEdge.left}% ${cut}%`,
-    `0% ${cut}%`,
+    ...leftWing,
   ];
 
   return `polygon(${points.join(', ')})`;
 }
 
 /**
- * Lee el parámetro `?cut=XX` guardado en la URL de la foto (por defecto 68).
+ * Lee los parámetros `?cut=XX&curve=YY` guardados en la URL de la foto.
  */
+export function parseFramingFromUrl(url) {
+  if (!url || typeof url !== 'string') {
+    return { cutPercent: DEFAULT_CUT_PERCENT, curvePercent: DEFAULT_CURVE_PERCENT };
+  }
+  const cutMatch = url.match(/[?&]cut=(\d{2,3})(?:&|#|$)/);
+  const curveMatch = url.match(/[?&]curve=(-?\d{1,2})(?:&|#|$)/);
+
+  const rawCut = cutMatch ? Number(cutMatch[1]) : DEFAULT_CUT_PERCENT;
+  const rawCurve = curveMatch ? Number(curveMatch[1]) : DEFAULT_CURVE_PERCENT;
+
+  return {
+    cutPercent: Number.isNaN(rawCut)
+      ? DEFAULT_CUT_PERCENT
+      : Math.max(58, Math.min(100, rawCut)),
+    curvePercent: Number.isNaN(rawCurve)
+      ? DEFAULT_CURVE_PERCENT
+      : Math.max(-25, Math.min(25, rawCurve)),
+  };
+}
+
 export function parseCutPercentFromUrl(url) {
-  if (!url || typeof url !== 'string') return DEFAULT_CUT_PERCENT;
-  const match = url.match(/[?&]cut=(\d{2,3})(?:&|#|$)/);
-  if (!match) return DEFAULT_CUT_PERCENT;
-  const val = Number(match[1]);
-  if (Number.isNaN(val)) return DEFAULT_CUT_PERCENT;
-  return Math.max(58, Math.min(100, val));
+  return parseFramingFromUrl(url).cutPercent;
 }
 
 /**
- * Adjunta o actualiza `?cut=XX` en una URL HTTP/HTTPS si difiere del valor estándar.
+ * Adjunta o actualiza `?cut=XX&curve=YY` en una URL HTTP/HTTPS si difieren de los valores por defecto.
  */
-export function withCutPercentInUrl(url, cutPercent) {
+export function withCutPercentInUrl(url, cutPercent, curvePercent = DEFAULT_CURVE_PERCENT) {
   if (!url || typeof url !== 'string' || url.startsWith('data:')) return url;
-  const cleanUrl = url.replace(/([?&])cut=\d{2,3}(&?)/g, (_, sep, trail) =>
-    sep === '?' && trail ? '?' : trail ? sep : ''
-  );
+  const cleanUrl = url
+    .replace(/([?&])cut=\d{2,3}(&?)/g, (_, sep, trail) =>
+      sep === '?' && trail ? '?' : trail ? sep : ''
+    )
+    .replace(/([?&])curve=-?\d{1,2}(&?)/g, (_, sep, trail) =>
+      sep === '?' && trail ? '?' : trail ? sep : ''
+    )
+    .replace(/[?&]$/, '');
+
   const normalizedCut = Math.round(Math.max(58, Math.min(100, cutPercent)));
-  if (normalizedCut === DEFAULT_CUT_PERCENT) return cleanUrl;
+  const normalizedCurve = Math.round(Math.max(-25, Math.min(25, curvePercent)));
+
+  const params = [];
+  if (normalizedCut !== DEFAULT_CUT_PERCENT) params.push(`cut=${normalizedCut}`);
+  if (normalizedCurve !== DEFAULT_CURVE_PERCENT && normalizedCut < 99) {
+    params.push(`curve=${normalizedCurve}`);
+  }
+  if (params.length === 0) return cleanUrl;
+
   const joiner = cleanUrl.includes('?') ? '&' : '?';
-  return `${cleanUrl}${joiner}cut=${normalizedCut}`;
+  return `${cleanUrl}${joiner}${params.join('&')}`;
 }
 
 /**
