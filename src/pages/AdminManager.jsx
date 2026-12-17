@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -20,6 +20,12 @@ import {
 } from 'lucide-react';
 import { supabase } from '../services/supabase.js';
 import { AVAILABLE_CUTOUTS, mediaUrl } from '../utils/assets.js';
+import {
+  analyzeImageCutout,
+  loadEditableImage,
+  renderFramedCutout,
+} from '../utils/cutoutFraming.js';
+import AvatarFrameEditor from '../components/admin/AvatarFrameEditor.jsx';
 import Loader from '../components/controlpanel/Loader.jsx';
 
 const AdminManager = () => {
@@ -54,6 +60,7 @@ const AdminManager = () => {
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [autoRemoveBg, setAutoRemoveBg] = useState(true);
   const [photoUploadNote, setPhotoUploadNote] = useState('');
+  const frameEditorRef = useRef(null);
 
   // Modal confirmación de borrado
   const [deleteTarget, setDeleteTarget] = useState(null); // { type: 'category' | 'nominee', id, name }
@@ -316,112 +323,86 @@ const AdminManager = () => {
       }
     }
 
-    return new Promise((resolve, reject) => {
-      const objectUrl = URL.createObjectURL(sourceBlob);
-      const img = new Image();
-      img.onload = () => {
-        URL.revokeObjectURL(objectUrl);
+    const img = await loadEditableImage(sourceBlob);
+    const analysis = analyzeImageCutout(img);
 
-        const canvas = document.createElement('canvas');
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          reject(new Error('Canvas no disponible'));
-          return;
-        }
+    // Si se quitó el fondo o el PNG ya venía transparente, recortar márgenes vacíos y ajustar a 750x600
+    if (bgRemoved || analysis.hasTransparency) {
+      const framed = await renderFramedCutout(analysis);
+      return {
+        ...framed,
+        bgRemoved,
+        bgFallback,
+        trimmedTransparent: analysis.hasTransparency && !bgRemoved,
+      };
+    }
 
-        let placedCutout = false;
-        if (bgRemoved) {
-          const preScale = Math.min(1, 1200 / Math.max(img.width, img.height));
-          const tmpW = Math.max(1, Math.round(img.width * preScale));
-          const tmpH = Math.max(1, Math.round(img.height * preScale));
-          const tmpCanvas = document.createElement('canvas');
-          tmpCanvas.width = tmpW;
-          tmpCanvas.height = tmpH;
-          const tmpCtx = tmpCanvas.getContext('2d');
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Canvas no disponible');
+    }
 
-          if (tmpCtx) {
-            tmpCtx.drawImage(img, 0, 0, tmpW, tmpH);
-            const { data } = tmpCtx.getImageData(0, 0, tmpW, tmpH);
-            let minX = tmpW;
-            let minY = tmpH;
-            let maxX = -1;
-            let maxY = -1;
+    const maxW = 700;
+    const maxH = 840;
+    const ratio = Math.min(1, maxW / img.width, maxH / img.height);
+    const w = Math.max(1, Math.round(img.width * ratio));
+    const h = Math.max(1, Math.round(img.height * ratio));
+    canvas.width = w;
+    canvas.height = h;
+    ctx.drawImage(img, 0, 0, w, h);
 
-            for (let y = 0; y < tmpH; y += 1) {
-              for (let x = 0; x < tmpW; x += 1) {
-                if (data[(y * tmpW + x) * 4 + 3] > 24) {
-                  if (x < minX) minX = x;
-                  if (x > maxX) maxX = x;
-                  if (y < minY) minY = y;
-                  if (y > maxY) maxY = y;
-                }
-              }
-            }
-
-            if (maxX >= minX && maxY >= minY) {
-              const cropW = maxX - minX + 1;
-              const cropH = maxY - minY + 1;
-              const canvasW = 750;
-              const canvasH = 600; // Proporción 1.25:1 compatible con PopoutAvatar
-              const topPad = 15;
-              const targetH = canvasH - topPad;
-
-              let scale = targetH / cropH;
-              let drawW = Math.round(cropW * scale);
-              let drawH = targetH;
-              if (drawW > canvasW) {
-                scale = canvasW / cropW;
-                drawW = canvasW;
-                drawH = Math.round(cropH * scale);
-              }
-
-              const dx = Math.round((canvasW - drawW) / 2);
-              const dy = canvasH - drawH;
-
-              canvas.width = canvasW;
-              canvas.height = canvasH;
-              ctx.clearRect(0, 0, canvasW, canvasH);
-              ctx.drawImage(tmpCanvas, minX, minY, cropW, cropH, dx, dy, drawW, drawH);
-              placedCutout = true;
-            }
+    const mime = 'image/webp';
+    const data = await new Promise((resolve, reject) => {
+      canvas.toBlob(
+        (blob) => {
+          if (!blob) {
+            reject(new Error('No se pudo procesar la imagen'));
+            return;
           }
-        }
-
-        if (!placedCutout) {
-          const maxW = 700;
-          const maxH = 840;
-          const ratio = Math.min(1, maxW / img.width, maxH / img.height);
-          const w = Math.max(1, Math.round(img.width * ratio));
-          const h = Math.max(1, Math.round(img.height * ratio));
-          canvas.width = w;
-          canvas.height = h;
-          ctx.drawImage(img, 0, 0, w, h);
-        }
-
-        const mime = 'image/webp';
-        canvas.toBlob(
-          (blob) => {
-            if (!blob) {
-              reject(new Error('No se pudo procesar la imagen'));
-              return;
-            }
-            const reader = new FileReader();
-            reader.onloadend = () => {
-              resolve({ blob, dataUrl: reader.result, mime, bgRemoved, bgFallback });
-            };
-            reader.onerror = () => reject(new Error('Error leyendo imagen'));
-            reader.readAsDataURL(blob);
-          },
-          mime,
-          0.86
-        );
-      };
-      img.onerror = () => {
-        URL.revokeObjectURL(objectUrl);
-        reject(new Error('Archivo de imagen inválido'));
-      };
-      img.src = objectUrl;
+          const reader = new FileReader();
+          reader.onloadend = () => resolve({ blob, dataUrl: reader.result, mime });
+          reader.onerror = () => reject(new Error('Error leyendo imagen'));
+          reader.readAsDataURL(blob);
+        },
+        mime,
+        0.86
+      );
     });
+
+    return { ...data, bgRemoved, bgFallback, trimmedTransparent: false };
+  };
+
+  const uploadProcessedPhoto = async ({ blob, dataUrl, mime, nameHint = 'nominado', noteText = '' }) => {
+    const safeName = (nomineeModal?.name || nameHint || 'nominado')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
+    const filePath = `${safeName || 'nominado'}-${Date.now()}.webp`;
+
+    const { error: upErr } = await supabase.storage
+      .from('nominados')
+      .upload(filePath, blob, { upsert: true, contentType: mime });
+
+    if (!upErr) {
+      const { data: pub } = supabase.storage
+        .from('nominados')
+        .getPublicUrl(filePath);
+      if (pub?.publicUrl) {
+        setNomineeModal((prev) =>
+          prev ? { ...prev, img_url: pub.publicUrl } : prev
+        );
+        if (noteText) setPhotoUploadNote(noteText);
+        return pub.publicUrl;
+      }
+    }
+
+    // Respaldo automático si aún no existe el bucket "nominados"
+    setNomineeModal((prev) => (prev ? { ...prev, img_url: dataUrl } : prev));
+    setPhotoUploadNote(
+      noteText || 'Foto cargada y optimizada. Ya puedes guardar el participante.'
+    );
+    return dataUrl;
   };
 
   const handlePhotoUpload = async (e) => {
@@ -433,46 +414,28 @@ const AdminManager = () => {
     setPhotoUploadNote(
       autoRemoveBg
         ? 'Quitando fondo y procesando (la primera vez puede tardar unos segundos)...'
-        : 'Procesando y subiendo foto...'
+        : 'Procesando, recortando bordes y subiendo foto...'
     );
 
     try {
-      const { blob, dataUrl, mime, bgRemoved, bgFallback } =
+      const { blob, dataUrl, mime, bgRemoved, bgFallback, trimmedTransparent } =
         await processImageForUpload(file, autoRemoveBg);
-      const safeName = (nomineeModal?.name || file.name || 'nominado')
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-|-$/g, '');
-      const filePath = `${safeName || 'nominado'}-${Date.now()}.webp`;
-
-      const { error: upErr } = await supabase.storage
-        .from('nominados')
-        .upload(filePath, blob, { upsert: true, contentType: mime });
 
       const cutSuffix = bgRemoved
         ? ' (fondo recortado automáticamente)'
-        : bgFallback
-          ? ' (sin recorte automático de fondo)'
-          : '';
+        : trimmedTransparent
+          ? ' (márgenes transparentes recortados y encuadrados)'
+          : bgFallback
+            ? ' (sin recorte automático de fondo)'
+            : '';
 
-      if (!upErr) {
-        const { data: pub } = supabase.storage
-          .from('nominados')
-          .getPublicUrl(filePath);
-        if (pub?.publicUrl) {
-          setNomineeModal((prev) =>
-            prev ? { ...prev, img_url: pub.publicUrl } : prev
-          );
-          setPhotoUploadNote(`Foto subida a Supabase Storage${cutSuffix}.`);
-          return;
-        }
-      }
-
-      // Respaldo automático si aún no existe el bucket "nominados"
-      setNomineeModal((prev) => (prev ? { ...prev, img_url: dataUrl } : prev));
-      setPhotoUploadNote(
-        `Foto cargada y optimizada${cutSuffix}. Ya puedes guardar el participante.`
-      );
+      await uploadProcessedPhoto({
+        blob,
+        dataUrl,
+        mime,
+        nameHint: file.name,
+        noteText: `Foto lista${cutSuffix}. Ajusta el zoom si deseas acercar más.`,
+      });
     } catch (err) {
       console.error(err);
       setPhotoUploadNote('No se pudo leer esa imagen. Prueba con JPG, PNG o WebP.');
@@ -488,13 +451,19 @@ const AdminManager = () => {
     setSavingNominee(true);
     setBanner(null);
 
-    const payload = {
-      name: nomineeModal.name.trim(),
-      img_url: nomineeModal.img_url?.trim() || null,
-      video_url: nomineeModal.video_url?.trim() || null,
-    };
-
     try {
+      let finalImgUrl = nomineeModal.img_url?.trim() || null;
+      if (frameEditorRef.current?.hasPendingChanges()) {
+        const framedUrl = await frameEditorRef.current.applyFraming();
+        if (framedUrl) finalImgUrl = framedUrl;
+      }
+
+      const payload = {
+        name: nomineeModal.name.trim(),
+        img_url: finalImgUrl,
+        video_url: nomineeModal.video_url?.trim() || null,
+      };
+
       if (nomineeModal.mode === 'create') {
         const { error } = await supabase.from('nominees').insert(payload);
         if (error) throw error;
@@ -1239,6 +1208,24 @@ const AdminManager = () => {
                 Quitar fondo automáticamente (ideal para efecto 3D en el círculo)
               </label>
             </div>
+
+            {nomineeModal.img_url && (
+              <AvatarFrameEditor
+                editorRef={frameEditorRef}
+                imgUrl={nomineeModal.img_url}
+                disabled={uploadingPhoto || savingNominee}
+                onStatusNote={setPhotoUploadNote}
+                onApplyFraming={({ blob, dataUrl, mime }) =>
+                  uploadProcessedPhoto({
+                    blob,
+                    dataUrl,
+                    mime,
+                    nameHint: nomineeModal.name,
+                    noteText: 'Encuadre actualizado y guardado en Supabase Storage.',
+                  })
+                }
+              />
+            )}
 
             <div>
               <p className="text-xs font-semibold text-amber-200 mb-2">
