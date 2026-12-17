@@ -1,6 +1,7 @@
 const GITHUB_PAGES_URL = 'https://yonmar22leal.github.io/premios/';
 
 export const AVAILABLE_CUTOUTS = [
+  { label: 'Abigail', path: 'images/cutouts/abigail.png' },
   { label: 'Adrián', path: 'images/cutouts/adrian.png' },
   { label: 'Alejandro', path: 'images/cutouts/alejandro.png' },
   { label: 'Alfredo', path: 'images/cutouts/alfredo.png' },
@@ -29,6 +30,8 @@ export const AVAILABLE_CUTOUTS = [
 ];
 
 const CUTOUT_OVERRIDES = {
+  'images/abigail.jpeg': 'images/cutouts/abigail.png',
+  'images/abigail.png': 'images/cutouts/abigail.png',
   'images/adrian.jpeg': 'images/cutouts/adrian.png',
   'images/alejandro.jpeg': 'images/cutouts/alejandro.png',
   'images/alfredo.jpeg': 'images/cutouts/alfredo.png',

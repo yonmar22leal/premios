@@ -13,6 +13,7 @@ import {
   Search,
   ShieldCheck,
   Trash2,
+  Upload,
   User,
   Users,
   X,
@@ -50,6 +51,8 @@ const AdminManager = () => {
   const [nomineeSearch, setNomineeSearch] = useState('');
   const [nomineeModal, setNomineeModal] = useState(null); // { mode: 'create' | 'edit', id?, name, img_url, video_url }
   const [savingNominee, setSavingNominee] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [photoUploadNote, setPhotoUploadNote] = useState('');
 
   // Modal confirmación de borrado
   const [deleteTarget, setDeleteTarget] = useState(null); // { type: 'category' | 'nominee', id, name }
@@ -291,6 +294,100 @@ const AdminManager = () => {
       });
     } finally {
       setSavingCategory(false);
+    }
+  };
+
+  // --- Subida de foto desde el equipo/celular ---
+  const processImageForUpload = (file) =>
+    new Promise((resolve, reject) => {
+      const objectUrl = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        URL.revokeObjectURL(objectUrl);
+        const maxW = 700;
+        const maxH = 840;
+        const ratio = Math.min(1, maxW / img.width, maxH / img.height);
+        const w = Math.max(1, Math.round(img.width * ratio));
+        const h = Math.max(1, Math.round(img.height * ratio));
+
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Canvas no disponible'));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+
+        const mime = 'image/webp';
+        canvas.toBlob(
+          (blob) => {
+            if (!blob) {
+              reject(new Error('No se pudo procesar la imagen'));
+              return;
+            }
+            const reader = new FileReader();
+            reader.onloadend = () => {
+              resolve({ blob, dataUrl: reader.result, mime });
+            };
+            reader.onerror = () => reject(new Error('Error leyendo imagen'));
+            reader.readAsDataURL(blob);
+          },
+          mime,
+          0.86
+        );
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(objectUrl);
+        reject(new Error('Archivo de imagen inválido'));
+      };
+      img.src = objectUrl;
+    });
+
+  const handlePhotoUpload = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setUploadingPhoto(true);
+    setPhotoUploadNote('');
+
+    try {
+      const { blob, dataUrl, mime } = await processImageForUpload(file);
+      const safeName = (nomineeModal?.name || file.name || 'nominado')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '');
+      const filePath = `${safeName || 'nominado'}-${Date.now()}.webp`;
+
+      const { error: upErr } = await supabase.storage
+        .from('nominados')
+        .upload(filePath, blob, { upsert: true, contentType: mime });
+
+      if (!upErr) {
+        const { data: pub } = supabase.storage
+          .from('nominados')
+          .getPublicUrl(filePath);
+        if (pub?.publicUrl) {
+          setNomineeModal((prev) =>
+            prev ? { ...prev, img_url: pub.publicUrl } : prev
+          );
+          setPhotoUploadNote('Foto subida a Supabase Storage.');
+          return;
+        }
+      }
+
+      // Respaldo automático si aún no existe el bucket "nominados"
+      setNomineeModal((prev) => (prev ? { ...prev, img_url: dataUrl } : prev));
+      setPhotoUploadNote(
+        'Foto cargada y optimizada. Ya puedes guardar el participante.'
+      );
+    } catch (err) {
+      console.error(err);
+      setPhotoUploadNote('No se pudo leer esa imagen. Prueba con JPG, PNG o WebP.');
+    } finally {
+      setUploadingPhoto(false);
     }
   };
 
@@ -809,14 +906,15 @@ const AdminManager = () => {
 
               <button
                 type="button"
-                onClick={() =>
+                onClick={() => {
+                  setPhotoUploadNote('');
                   setNomineeModal({
                     mode: 'create',
                     name: '',
                     img_url: '',
                     video_url: '',
-                  })
-                }
+                  });
+                }}
                 className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-sm font-bold transition shadow-lg"
               >
                 <Plus className="w-4 h-4" />
@@ -854,15 +952,16 @@ const AdminManager = () => {
                   <div className="flex items-center gap-1 shrink-0">
                     <button
                       type="button"
-                      onClick={() =>
+                      onClick={() => {
+                        setPhotoUploadNote('');
                         setNomineeModal({
                           mode: 'edit',
                           id: nom.id,
                           name: nom.name,
                           img_url: nom.img_url || '',
                           video_url: nom.video_url || '',
-                        })
-                      }
+                        });
+                      }}
                       className="p-2 rounded-lg bg-white/5 hover:bg-white/15 text-slate-200"
                       title="Editar participante"
                     >
@@ -1012,9 +1111,32 @@ const AdminManager = () => {
               </div>
             </div>
 
+            {/* Subir foto desde dispositivo */}
+            <div className="rounded-2xl bg-slate-950/60 border border-amber-300/25 p-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-bold text-amber-200">
+                  ¿Foto nueva desde tu PC o celular?
+                </p>
+                <p className="text-[11px] text-slate-300">
+                  {photoUploadNote || 'Sube una imagen JPG, PNG o WebP y se aplicará directo.'}
+                </p>
+              </div>
+              <label className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-bold cursor-pointer transition shrink-0">
+                <Upload className="w-4 h-4" />
+                {uploadingPhoto ? 'Subiendo...' : 'Subir foto'}
+                <input
+                  type="file"
+                  accept="image/*"
+                  disabled={uploadingPhoto}
+                  onChange={handlePhotoUpload}
+                  className="hidden"
+                />
+              </label>
+            </div>
+
             <div>
               <p className="text-xs font-semibold text-amber-200 mb-2">
-                Elige una foto sin fondo de la galería:
+                O elige una foto sin fondo de la galería:
               </p>
               <div className="grid grid-cols-4 sm:grid-cols-6 gap-2 max-h-52 overflow-y-auto p-2 rounded-2xl bg-slate-950/70 border border-white/10">
                 {AVAILABLE_CUTOUTS.map((item) => {
@@ -1094,10 +1216,10 @@ const AdminManager = () => {
               </button>
               <button
                 type="submit"
-                disabled={savingNominee}
+                disabled={savingNominee || uploadingPhoto}
                 className="px-5 py-2 rounded-xl text-sm font-bold bg-amber-400 hover:bg-amber-300 text-slate-950 disabled:opacity-60"
               >
-                {savingNominee ? 'Guardando...' : 'Guardar participante'}
+                {savingNominee ? 'Guardando...' : uploadingPhoto ? 'Subiendo foto...' : 'Guardar participante'}
               </button>
             </div>
           </form>

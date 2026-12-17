@@ -124,3 +124,36 @@ CREATE POLICY "Control panel delete votes"
   FOR DELETE
   TO anon, authenticated
   USING (true);
+
+-- 9. Bucket público "nominados" para subir fotos nuevas desde /#/admin
+INSERT INTO storage.buckets (id, name, public)
+VALUES ('nominados', 'nominados', true)
+ON CONFLICT (id) DO UPDATE SET public = true;
+
+DROP POLICY IF EXISTS "Public read nominados bucket" ON storage.objects;
+CREATE POLICY "Public read nominados bucket"
+  ON storage.objects
+  FOR SELECT
+  TO anon, authenticated
+  USING (bucket_id = 'nominados');
+
+DROP POLICY IF EXISTS "Admin upload nominados bucket" ON storage.objects;
+CREATE POLICY "Admin upload nominados bucket"
+  ON storage.objects
+  FOR INSERT
+  TO authenticated
+  WITH CHECK (bucket_id = 'nominados');
+
+DROP POLICY IF EXISTS "Admin update nominados bucket" ON storage.objects;
+CREATE POLICY "Admin update nominados bucket"
+  ON storage.objects
+  FOR UPDATE
+  TO authenticated
+  USING (bucket_id = 'nominados');
+
+DROP POLICY IF EXISTS "Admin delete nominados bucket" ON storage.objects;
+CREATE POLICY "Admin delete nominados bucket"
+  ON storage.objects
+  FOR DELETE
+  TO authenticated
+  USING (bucket_id = 'nominados');
