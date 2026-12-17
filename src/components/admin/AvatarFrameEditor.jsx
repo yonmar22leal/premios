@@ -1,6 +1,18 @@
 // src/components/admin/AvatarFrameEditor.jsx
 import { useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { Move, RotateCcw, Scissors, Sparkles, ZoomIn } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  Eye,
+  Minus,
+  Plus,
+  RotateCcw,
+  Scissors,
+  Sparkles,
+  ZoomIn,
+} from 'lucide-react';
 import {
   FRAME_H,
   FRAME_W,
@@ -13,12 +25,13 @@ import {
 import { mediaUrl } from '../../utils/assets.js';
 
 /**
- * Editor visual 750x600 que replica el aro dorado y el recorte de PopoutAvatar.
- * Permite hacer zoom y arrastrar la foto para ajustar parejas anchas o cuerpo completo.
+ * Editor visual que replica el div real de la tarjeta del proyector (NomineesView + PopoutAvatar).
+ * Permite ampliar, encoger y arrastrar la foto viendo en vivo cómo quedará en pantalla.
  */
 const AvatarFrameEditor = ({
   editorRef,
   imgUrl,
+  nomineeName = '',
   disabled = false,
   onApplyFraming,
   onStatusNote,
@@ -39,7 +52,6 @@ const AvatarFrameEditor = ({
 
   const resolvedUrl = imgUrl ? mediaUrl(imgUrl) : '';
 
-  // Cargar y analizar imagen cuando cambia la URL
   useEffect(() => {
     let active = true;
 
@@ -87,7 +99,6 @@ const AvatarFrameEditor = ({
     };
   }, [resolvedUrl]);
 
-  // Dibujar vista previa en vivo sobre el canvas 750x600
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !analysis?.canvas) return;
@@ -157,7 +168,7 @@ const AvatarFrameEditor = ({
       setPanX(0);
       setPanY(0);
       setDirty(true);
-      onStatusNote?.('Fondo eliminado. Ajusta el zoom/posición y guarda el participante.');
+      onStatusNote?.('Fondo eliminado. Amplía/mueve la foto en la tarjeta y guarda.');
     } catch (err) {
       console.error(err);
       onStatusNote?.('No se pudo quitar el fondo a esta imagen.');
@@ -169,20 +180,21 @@ const AvatarFrameEditor = ({
   const handlePointerDown = (e) => {
     if (!analysis || disabled || applying) return;
     e.currentTarget.setPointerCapture(e.pointerId);
+    const canvasBoxWidth =
+      canvasRef.current?.getBoundingClientRect().width || 244;
     dragRef.current = {
       startX: e.clientX,
       startY: e.clientY,
       origPanX: panX,
       origPanY: panY,
-      boxWidth: e.currentTarget.getBoundingClientRect().width || 300,
+      scaleFactor: FRAME_W / canvasBoxWidth,
     };
   };
 
   const handlePointerMove = (e) => {
     if (!dragRef.current) return;
-    const scaleFactor = FRAME_W / dragRef.current.boxWidth;
-    const deltaX = (e.clientX - dragRef.current.startX) * scaleFactor;
-    const deltaY = (e.clientY - dragRef.current.startY) * scaleFactor;
+    const deltaX = (e.clientX - dragRef.current.startX) * dragRef.current.scaleFactor;
+    const deltaY = (e.clientY - dragRef.current.startY) * dragRef.current.scaleFactor;
     setPanX(Math.round(dragRef.current.origPanX + deltaX));
     setPanY(Math.round(dragRef.current.origPanY + deltaY));
     setDirty(true);
@@ -190,6 +202,20 @@ const AvatarFrameEditor = ({
 
   const handlePointerUp = () => {
     dragRef.current = null;
+  };
+
+  const adjustZoom = (delta) => {
+    setZoom((prev) => {
+      const next = Math.min(3, Math.max(0.5, Number((prev + delta).toFixed(2))));
+      return next;
+    });
+    setDirty(true);
+  };
+
+  const nudgePan = (dx, dy) => {
+    setPanX((prev) => prev + dx);
+    setPanY((prev) => prev + dy);
+    setDirty(true);
   };
 
   const handleReset = () => {
@@ -205,15 +231,15 @@ const AvatarFrameEditor = ({
   const canApply = Boolean(analysis && (dirty || analysis.needsTrim));
 
   return (
-    <div className="rounded-2xl bg-slate-950/75 border border-amber-300/25 p-4 space-y-3">
+    <div className="rounded-2xl bg-slate-950/80 border border-amber-300/30 p-4 space-y-3.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <p className="text-xs font-bold text-amber-200 flex items-center gap-1.5">
-            <Move className="w-3.5 h-3.5" />
-            Encuadre en el círculo del proyector
+            <Eye className="w-3.5 h-3.5" />
+            Vista previa real de cómo saldrá en la pantalla
           </p>
           <p className="text-[11px] text-slate-300">
-            Arrastra la foto dentro del círculo y ajusta el zoom para centrar rostros o parejas.
+            Arrastra dentro de la tarjeta y usa el zoom para ampliar o encoger la foto.
           </p>
         </div>
 
@@ -236,7 +262,7 @@ const AvatarFrameEditor = ({
             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-slate-200 text-[11px] font-semibold transition disabled:opacity-50"
           >
             <RotateCcw className="w-3 h-3" />
-            Centrar
+            Auto-centrar
           </button>
         </div>
       </div>
@@ -244,84 +270,148 @@ const AvatarFrameEditor = ({
       {loadError ? (
         <p className="text-xs text-rose-300">{loadError}</p>
       ) : (
-        <div className="flex flex-col sm:flex-row items-center gap-4">
-          {/* Marco interactivo 1.25:1 idéntico a PopoutAvatar */}
+        <div className="flex flex-col sm:flex-row items-center gap-5">
+          {/* Escenario mini con la tarjeta exacta de NomineesView */}
           <div
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
             onPointerCancel={handlePointerUp}
-            className="relative w-[275px] h-[220px] sm:w-[300px] sm:h-[240px] rounded-2xl bg-slate-900/90 border border-white/10 overflow-hidden touch-none select-none cursor-grab active:cursor-grabbing shrink-0"
+            className="px-6 py-4 rounded-2xl bg-[radial-gradient(ellipse_at_top,rgba(127,29,29,0.55),rgba(15,23,42,0.95)_70%)] border border-amber-300/15 flex items-center justify-center touch-none select-none cursor-grab active:cursor-grabbing shrink-0 relative"
           >
-            {/* Guía sutil del ancho aproximado de la tarjeta */}
-            <div
-              className="absolute inset-y-1 border-x border-dashed border-white/10 pointer-events-none"
-              style={{ left: '8%', right: '8%' }}
-            />
+            {/* Tarjeta exacta del proyector */}
+            <div className="w-[200px] rounded-3xl bg-slate-950/65 backdrop-blur-md border border-amber-300/30 shadow-[0_12px_35px_rgba(0,0,0,0.65)] flex flex-col items-center justify-between px-4 pb-4 pt-9">
+              {/* PopoutAvatar exacto (w-40 h-40 = 160px) */}
+              <div className="relative w-40 h-40 shrink-0 mb-3">
+                <div className="absolute inset-0 rounded-full border-4 border-amber-300/85 shadow-[0_0_25px_rgba(251,191,36,0.28)] bg-[radial-gradient(circle_at_top,rgba(251,191,36,0.28),rgba(127,29,29,0.55)_55%,rgba(2,6,23,0.95))]" />
+                <div
+                  className="absolute z-10 pointer-events-none flex items-end justify-center"
+                  style={{
+                    left: '-26.25%',
+                    width: '152.5%',
+                    height: '122%',
+                    bottom: '3px',
+                    clipPath: POPOUT_CLIP_POLYGON,
+                  }}
+                >
+                  <canvas
+                    ref={canvasRef}
+                    width={FRAME_W}
+                    height={FRAME_H}
+                    className="w-full h-full drop-shadow-[0_8px_14px_rgba(0,0,0,0.55)]"
+                  />
+                </div>
+              </div>
 
-            {/* Círculo dorado idéntico a PopoutAvatar (100/152.5 ancho, 100/122 alto) */}
-            <div
-              className="absolute rounded-full border-4 border-amber-300/90 shadow-[0_0_25px_rgba(251,191,36,0.28)] bg-[radial-gradient(circle_at_top,rgba(251,191,36,0.28),rgba(127,29,29,0.55)_55%,rgba(2,6,23,0.95))] pointer-events-none"
-              style={{
-                left: '17.21%',
-                top: '18.03%',
-                width: '65.57%',
-                height: '81.97%',
-              }}
-            />
-
-            {/* Recorte renderizado con clipPath inferior exacto */}
-            <div
-              className="absolute inset-0 pointer-events-none"
-              style={{ clipPath: POPOUT_CLIP_POLYGON }}
-            >
-              <canvas
-                ref={canvasRef}
-                width={FRAME_W}
-                height={FRAME_H}
-                className="w-full h-full drop-shadow-[0_8px_14px_rgba(0,0,0,0.55)]"
-              />
+              <div className="min-h-[2.75rem] flex items-center justify-center w-full">
+                <p className="font-extrabold text-center text-amber-50 text-sm leading-tight uppercase break-words">
+                  {nomineeName?.trim() || 'NOMINADO'}
+                </p>
+              </div>
             </div>
 
             {(loading || removingBg) && (
-              <div className="absolute inset-0 bg-slate-950/75 flex items-center justify-center text-xs text-amber-200 font-semibold">
-                {removingBg ? 'Quitando fondo...' : 'Cargando vista...'}
+              <div className="absolute inset-0 rounded-2xl bg-slate-950/80 flex items-center justify-center text-xs text-amber-200 font-semibold z-20">
+                {removingBg ? 'Quitando fondo...' : 'Cargando vista previa...'}
               </div>
             )}
           </div>
 
-          {/* Controles de Zoom y Aplicar */}
-          <div className="flex-1 w-full space-y-3">
-            <div className="space-y-1">
+          {/* Controles para ampliar / encoger / mover */}
+          <div className="flex-1 w-full space-y-3.5">
+            <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs">
                 <span className="text-slate-300 font-semibold flex items-center gap-1.5">
                   <ZoomIn className="w-3.5 h-3.5 text-amber-300" />
-                  Zoom
+                  Tamaño (ampliar / encoger)
                 </span>
                 <span className="text-amber-200 font-bold">{Math.round(zoom * 100)}%</span>
               </div>
-              <input
-                type="range"
-                min="0.6"
-                max="2.8"
-                step="0.05"
-                disabled={isBusy || !analysis}
-                value={zoom}
-                onChange={(e) => {
-                  setZoom(Number(e.target.value));
-                  setDirty(true);
-                }}
-                className="w-full accent-amber-400 cursor-pointer"
-              />
-              <p className="text-[11px] text-slate-400">
-                Sube el zoom en fotos de cuerpo entero para acercar las caras y cortar piernas abajo.
-              </p>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isBusy || !analysis || zoom <= 0.5}
+                  onClick={() => adjustZoom(-0.1)}
+                  title="Encoger"
+                  className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white disabled:opacity-40"
+                >
+                  <Minus className="w-3.5 h-3.5" />
+                </button>
+                <input
+                  type="range"
+                  min="0.5"
+                  max="3.0"
+                  step="0.05"
+                  disabled={isBusy || !analysis}
+                  value={zoom}
+                  onChange={(e) => {
+                    setZoom(Number(e.target.value));
+                    setDirty(true);
+                  }}
+                  className="flex-1 accent-amber-400 cursor-pointer"
+                />
+                <button
+                  type="button"
+                  disabled={isBusy || !analysis || zoom >= 3}
+                  onClick={() => adjustZoom(0.1)}
+                  title="Ampliar"
+                  className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white disabled:opacity-40"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Controles finos de posición */}
+            <div className="flex items-center justify-between gap-2 rounded-xl bg-slate-900/90 border border-white/10 px-3 py-2">
+              <span className="text-[11px] text-slate-300 font-semibold">
+                Mover posición
+              </span>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  disabled={isBusy || !analysis}
+                  onClick={() => nudgePan(-18, 0)}
+                  className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-slate-100 disabled:opacity-40"
+                  title="Izquierda"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={isBusy || !analysis}
+                  onClick={() => nudgePan(0, -18)}
+                  className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-slate-100 disabled:opacity-40"
+                  title="Subir"
+                >
+                  <ArrowUp className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={isBusy || !analysis}
+                  onClick={() => nudgePan(0, 18)}
+                  className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-slate-100 disabled:opacity-40"
+                  title="Bajar"
+                >
+                  <ArrowDown className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={isBusy || !analysis}
+                  onClick={() => nudgePan(18, 0)}
+                  className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-slate-100 disabled:opacity-40"
+                  title="Derecha"
+                >
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
 
             {analysis?.needsTrim && !dirty && (
               <p className="text-[11px] text-amber-300/95 bg-amber-500/10 border border-amber-300/25 rounded-lg px-2.5 py-1.5">
-                Se recortaron bordes vacíos automáticamente en la vista. Pulsa{' '}
-                <span className="font-bold">Aplicar encuadre</span> o guarda para actualizarla.
+                Se detectaron bordes vacíos y ya se centró en la tarjeta. Pulsa{' '}
+                <span className="font-bold">Aplicar encuadre</span> o guarda para actualizar.
               </p>
             )}
 

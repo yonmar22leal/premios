@@ -1213,6 +1213,7 @@ const AdminManager = () => {
               <AvatarFrameEditor
                 editorRef={frameEditorRef}
                 imgUrl={nomineeModal.img_url}
+                nomineeName={nomineeModal.name}
                 disabled={uploadingPhoto || savingNominee}
                 onStatusNote={setPhotoUploadNote}
                 onApplyFraming={({ blob, dataUrl, mime }) =>
