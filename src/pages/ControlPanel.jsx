@@ -7,6 +7,7 @@ import {
   ExternalLink,
   FolderKanban,
   QrCode,
+  RefreshCw,
   Wifi,
   WifiOff,
   X,
@@ -65,10 +66,12 @@ const ControlPanel = () => {
   });
   const [syncingOffline, setSyncingOffline] = useState(false);
   const [syncProgressText, setSyncProgressText] = useState('');
+  const [cloudSyncStatus, setCloudSyncStatus] = useState('synced'); // 'synced' | 'syncing' | 'pending'
 
   const controlChannelRef = useRef(null);
   const themeRef = useRef(projectorTheme);
   const offlineModeRef = useRef(offlineMode);
+  const pendingPatchRef = useRef(null);
 
   const publicVoteUrl = useMemo(() => getVoteUrl(false), []);
 
@@ -330,7 +333,71 @@ const ControlPanel = () => {
     }
   }, []);
 
-  // Función para actualizar estado (instantánea localmente; en modo offline no bloquea la vista)
+  const syncPatchToSupabase = useCallback(
+    async (patch) => {
+      if (!patch) return true;
+
+      if (!navigator.onLine) {
+        pendingPatchRef.current = {
+          current_view: patch.current_view,
+          current_category_id: patch.current_category_id,
+        };
+        setCloudSyncStatus('pending');
+        return false;
+      }
+
+      setCloudSyncStatus('syncing');
+      try {
+        const { data, error } = await supabase
+          .from('presentation_state')
+          .update(patch)
+          .eq('id', 1)
+          .select('*')
+          .single();
+
+        if (error || !data) {
+          pendingPatchRef.current = {
+            current_view: patch.current_view,
+            current_category_id: patch.current_category_id,
+          };
+          setCloudSyncStatus('pending');
+          if (!offlineModeRef.current) {
+            setErrorMsg('Error al actualizar en Supabase (el proyector local sí cambió).');
+          }
+          return false;
+        }
+
+        pendingPatchRef.current = null;
+        setCloudSyncStatus('synced');
+        saveLocalPresentationState(data);
+        setState(data);
+        await sendControlBroadcast('refresh', { ts: new Date().toISOString() });
+        return true;
+      } catch (err) {
+        console.warn('Error de red al actualizar presentation_state:', err);
+        pendingPatchRef.current = {
+          current_view: patch.current_view,
+          current_category_id: patch.current_category_id,
+        };
+        setCloudSyncStatus('pending');
+        return false;
+      }
+    },
+    [sendControlBroadcast]
+  );
+
+  // Al volver el internet, enviar automáticamente el último estado pendiente para que los celulares puedan votar
+  useEffect(() => {
+    const onOnline = () => {
+      if (pendingPatchRef.current) {
+        syncPatchToSupabase(pendingPatchRef.current);
+      }
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [syncPatchToSupabase]);
+
+  // Función para actualizar estado (instantánea localmente; sincroniza con Supabase para votantes y ganador)
   const updateState = useCallback(
     async (patch) => {
       if (!state) return;
@@ -340,37 +407,14 @@ const ControlPanel = () => {
       setState(nextLocal);
       postLocalControlEvent('state_update', nextLocal);
 
-      if (offlineModeRef.current && !navigator.onLine) {
-        return;
-      }
-
       setLoadingAction(!offlineModeRef.current);
-
-      try {
-        const { data, error } = await supabase
-          .from('presentation_state')
-          .update(patch)
-          .eq('id', 1)
-          .select('*')
-          .single();
-
-        if (error) {
-          console.error(error);
-          if (!offlineModeRef.current) {
-            setErrorMsg('Error al actualizar en Supabase (el proyector local sí cambió).');
-          }
-        } else if (data) {
-          saveLocalPresentationState(data);
-          setState(data);
-          await sendControlBroadcast('refresh', { ts: new Date().toISOString() });
-        }
-      } catch (err) {
-        console.warn('Error de red al actualizar presentation_state:', err);
-      } finally {
-        setLoadingAction(false);
-      }
+      await syncPatchToSupabase({
+        current_view: nextLocal.current_view,
+        current_category_id: nextLocal.current_category_id,
+      });
+      setLoadingAction(false);
     },
-    [state, sendControlBroadcast]
+    [state, syncPatchToSupabase]
   );
 
   const handlePrepareOffline = async () => {
@@ -677,9 +721,41 @@ const ControlPanel = () => {
               <p className="text-xs text-slate-300">
                 {syncProgressText ||
                   (offlineInfo
-                    ? `Guardado offline: ${offlineInfo.categoriesCount} categorías y ${offlineInfo.nomineesCount} nominados con sus fotos. Solo al revelar ganador se usa internet.`
-                    : 'Descarga categorías, nominados, fotos e interfaz para presentar sin internet (internet solo al buscar ganador).')}
+                    ? `Guardado offline: ${offlineInfo.categoriesCount} categorías y ${offlineInfo.nomineesCount} nominados con sus fotos. Las vistas funcionan sin internet; al abrir votación y al buscar ganador se sincroniza con internet.`
+                    : 'Descarga categorías, nominados, fotos e interfaz para presentar sin internet (internet se usa para abrir votación a los celulares y buscar al ganador).')}
               </p>
+
+              {cloudSyncStatus === 'pending' && (
+                <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-amber-200 bg-amber-500/15 border border-amber-300/35 rounded-xl px-2.5 py-1.5">
+                  <span>
+                    {state?.current_view === 'nominees' || state?.current_view === 'voting'
+                      ? 'Sin internet: el proyector local funciona, pero los celulares aún no ven abierta esta votación.'
+                      : 'Cambio aplicado en el proyector local; pendiente de subir para los celulares.'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      syncPatchToSupabase(
+                        pendingPatchRef.current || {
+                          current_view: state.current_view,
+                          current_category_id: state.current_category_id,
+                        }
+                      )
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    Sincronizar ahora
+                  </button>
+                </div>
+              )}
+
+              {cloudSyncStatus === 'synced' &&
+                (state?.current_view === 'nominees' || state?.current_view === 'voting') && (
+                  <p className="mt-1 text-[11px] font-semibold text-emerald-300">
+                    ✓ Votación sincronizada en la nube: los celulares ya pueden votar en esta categoría.
+                  </p>
+                )}
             </div>
 
             <div className="flex flex-wrap items-center gap-2">

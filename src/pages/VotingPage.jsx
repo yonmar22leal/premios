@@ -42,8 +42,24 @@ const VotingPage = ({ isAdmin = false }) => {
     };
   }, []);
 
-  // Realtime subscription al estado de presentación
+  // Realtime subscription al estado de presentación (+ respaldo por reconexión/foco)
   useEffect(() => {
+    const syncState = async () => {
+      const { data } = await supabase
+        .from('presentation_state')
+        .select('*')
+        .eq('id', 1)
+        .single();
+      if (data) {
+        setPresentationState(data);
+        setSelectedCategoryId((prev) =>
+          String(prev) === String(data.current_category_id || null)
+            ? prev
+            : data.current_category_id || null
+        );
+      }
+    };
+
     const channel = supabase
       .channel('presentation_state_changes_voting')
       .on(
@@ -57,19 +73,21 @@ const VotingPage = ({ isAdmin = false }) => {
       )
       .subscribe();
 
-    (async () => {
-      const { data } = await supabase
-        .from('presentation_state')
-        .select('*')
-        .eq('id', 1)
-        .single();
-      if (data) {
-        setPresentationState(data);
-        setSelectedCategoryId(data.current_category_id || null);
-      }
-    })();
+    syncState();
 
-    return () => supabase.removeChannel(channel);
+    const onFocusOrOnline = () => syncState();
+    window.addEventListener('focus', onFocusOrOnline);
+    window.addEventListener('online', onFocusOrOnline);
+    const fallbackPoll = setInterval(() => {
+      if (document.visibilityState === 'visible') syncState();
+    }, 8000);
+
+    return () => {
+      window.removeEventListener('focus', onFocusOrOnline);
+      window.removeEventListener('online', onFocusOrOnline);
+      clearInterval(fallbackPoll);
+      supabase.removeChannel(channel);
+    };
   }, []);
 
   // Cargar nominados y voto previo cuando cambia categoría
