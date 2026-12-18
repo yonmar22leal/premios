@@ -1,6 +1,7 @@
-import { useEffect, useState, useRef } from 'react';
-import { Crown, Sparkles } from 'lucide-react';
+import { useCallback, useEffect, useState, useRef } from 'react';
+import { Crown, RefreshCw, Sparkles, WifiOff } from 'lucide-react';
 import { supabase } from '../../services/supabase.js';
+import { getOfflineNomineesForCategory } from '../../utils/offlineStore.js';
 import PopoutAvatar from '../PopoutAvatar.jsx';
 
 const CONFETTI_PIECES = Array.from({ length: 28 }, (_, i) => ({
@@ -24,17 +25,21 @@ const WinnerView = ({ category }) => {
   const [stage, setStage] = useState('counting'); // 'counting' | 'revealed'
   const [totalVotes, setTotalVotes] = useState(0);
   const [onlyOneNominee, setOnlyOneNominee] = useState(false);
+  const [networkError, setNetworkError] = useState('');
 
   const lastCategoryIdRef = useRef(null);
 
-  useEffect(() => {
+  const checkCategory = useCallback(async () => {
     if (!category) return;
-    if (lastCategoryIdRef.current === category.id) return;
 
-    const checkCategory = async () => {
-      setLoading(true);
-      setStage('counting');
+    setLoading(true);
+    setStage('counting');
+    setNetworkError('');
 
+    const offlineNominees = getOfflineNomineesForCategory(category.id);
+    let nomineeList = offlineNominees;
+
+    if (nomineeList.length === 0) {
       const { data: nomineeJoins, error: joinsError } = await supabase
         .from('nominee_categories')
         .select('nominee_id')
@@ -42,94 +47,129 @@ const WinnerView = ({ category }) => {
 
       if (joinsError) {
         console.error('Error nominee_categories:', joinsError);
+        setNetworkError('Sin conexión a internet para consultar al ganador.');
         setLoading(false);
         return;
       }
 
-      const nomineeCount = nomineeJoins?.length || 0;
-      setOnlyOneNominee(nomineeCount === 1);
-
-      if (nomineeCount === 0) {
+      if (!nomineeJoins?.length) {
+        setOnlyOneNominee(false);
         setWinners([]);
         lastCategoryIdRef.current = category.id;
         setLoading(false);
         return;
       }
 
-      if (nomineeCount === 1) {
-        const nomineeId = nomineeJoins[0].nominee_id;
-        const { data: nomineeData, error: nomineeError } = await supabase
-          .from('nominees')
-          .select('id, name, img_url')
-          .eq('id', nomineeId)
-          .single();
+      const { data: nomsData, error: nomsErr } = await supabase
+        .from('nominees')
+        .select('id, name, img_url')
+        .in(
+          'id',
+          nomineeJoins.map((j) => j.nominee_id)
+        );
 
-        if (nomineeError || !nomineeData) {
-          console.error('Error single nominee:', nomineeError);
-          setLoading(false);
-          return;
-        }
-
-        setWinners([nomineeData]);
-        setIsTie(false);
-        lastCategoryIdRef.current = category.id;
+      if (nomsErr) {
+        console.error('Error nominees:', nomsErr);
+        setNetworkError('Sin conexión a internet para consultar al ganador.');
         setLoading(false);
         return;
       }
+      nomineeList = nomsData || [];
+    }
 
-      const { data: votes, error: votesError } = await supabase
-        .from('votes')
-        .select('nominee_id')
-        .eq('category_id', category.id);
+    const nomineeCount = nomineeList.length;
+    setOnlyOneNominee(nomineeCount === 1);
 
-      if (votesError || !votes || votes.length === 0) {
-        if (votesError) console.error('Error votes:', votesError);
-        setWinners([]);
-        setTotalVotes(0);
-        setIsTie(false);
-        lastCategoryIdRef.current = category.id;
-        setLoading(false);
-        return;
-      }
+    if (nomineeCount === 0) {
+      setWinners([]);
+      lastCategoryIdRef.current = category.id;
+      setLoading(false);
+      return;
+    }
 
-      const counts = {};
-      votes.forEach((v) => {
-        counts[v.nominee_id] = (counts[v.nominee_id] || 0) + 1;
-      });
+    if (nomineeCount === 1) {
+      setWinners([nomineeList[0]]);
+      setIsTie(false);
+      lastCategoryIdRef.current = category.id;
+      setLoading(false);
+      return;
+    }
 
-      setTotalVotes(votes.length);
+    // Única consulta obligatoria con internet: los votos en vivo de esta categoría
+    const { data: votes, error: votesError } = await supabase
+      .from('votes')
+      .select('nominee_id')
+      .eq('category_id', category.id);
 
-      const maxVotes = Math.max(...Object.values(counts));
-      const winnerIds = Object.entries(counts)
-        .filter(([, count]) => count === maxVotes)
-        .map(([id]) => Number(id));
+    if (votesError) {
+      console.error('Error votes:', votesError);
+      setNetworkError('Se necesita internet para consultar los votos y revelar al ganador.');
+      setLoading(false);
+      return;
+    }
 
-      setIsTie(winnerIds.length > 1);
+    if (!votes || votes.length === 0) {
+      setWinners([]);
+      setTotalVotes(0);
+      setIsTie(false);
+      lastCategoryIdRef.current = category.id;
+      setLoading(false);
+      return;
+    }
 
-      const { data: nomineesData, error: nomineesError } = await supabase
+    const counts = {};
+    votes.forEach((v) => {
+      counts[v.nominee_id] = (counts[v.nominee_id] || 0) + 1;
+    });
+
+    setTotalVotes(votes.length);
+
+    const maxVotes = Math.max(...Object.values(counts));
+    const winnerIds = Object.entries(counts)
+      .filter(([, count]) => count === maxVotes)
+      .map(([id]) => Number(id));
+
+    setIsTie(winnerIds.length > 1);
+
+    const winnerIdSet = new Set(winnerIds.map(String));
+    let winnersBase = nomineeList.filter((n) => winnerIdSet.has(String(n.id)));
+
+    if (winnersBase.length < winnerIds.length) {
+      const { data: remoteWinners } = await supabase
         .from('nominees')
         .select('id, name, img_url')
         .in('id', winnerIds);
+      if (remoteWinners?.length) winnersBase = remoteWinners;
+    }
 
-      if (nomineesError) {
-        console.error('Error nominees:', nomineesError);
-        setWinners([]);
-        setLoading(false);
-        return;
-      }
+    const withCounts = winnersBase.map((n) => ({
+      ...n,
+      votes: counts[n.id] || 0,
+    }));
 
-      const withCounts = (nomineesData || []).map((n) => ({
-        ...n,
-        votes: counts[n.id] || 0,
-      }));
-
-      setWinners(withCounts);
-      lastCategoryIdRef.current = category.id;
-      setLoading(false);
-    };
-
-    checkCategory();
+    setWinners(withCounts);
+    lastCategoryIdRef.current = category.id;
+    setLoading(false);
   }, [category]);
+
+  useEffect(() => {
+    if (!category) return;
+    if (lastCategoryIdRef.current === category.id) return;
+    const t = setTimeout(() => {
+      checkCategory();
+    }, 0);
+    return () => clearTimeout(t);
+  }, [category, checkCategory]);
+
+  // Si falló por falta de internet, reintentar automáticamente al volver la conexión
+  useEffect(() => {
+    if (!networkError) return undefined;
+    const onOnline = () => {
+      checkCategory();
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [networkError, checkCategory]);
 
   useEffect(() => {
     if (loading || !winners || winners.length === 0) return;
@@ -153,6 +193,30 @@ const WinnerView = ({ category }) => {
     return (
       <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center">
         <p className="text-2xl text-amber-200 animate-pulse">Cargando resultados...</p>
+      </div>
+    );
+  }
+
+  if (networkError) {
+    return (
+      <div className="min-h-screen bg-slate-950/85 text-white flex items-center justify-center p-6">
+        <div className="max-w-lg w-full rounded-3xl bg-slate-900/90 border border-amber-300/35 p-8 text-center shadow-2xl space-y-4">
+          <div className="w-16 h-16 mx-auto rounded-2xl bg-amber-400/15 border border-amber-300/35 flex items-center justify-center text-amber-300">
+            <WifiOff className="w-8 h-8" />
+          </div>
+          <h2 className="text-2xl font-black text-amber-200">
+            Se requiere internet para ver al ganador
+          </h2>
+          <p className="text-sm text-slate-300">{networkError}</p>
+          <button
+            type="button"
+            onClick={checkCategory}
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-sm transition"
+          >
+            <RefreshCw className="w-4 h-4" />
+            Reintentar ahora
+          </button>
+        </div>
       </div>
     );
   }

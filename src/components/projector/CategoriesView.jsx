@@ -2,28 +2,48 @@
 import { useEffect, useState } from 'react';
 import { Trophy } from 'lucide-react';
 import { supabase } from '../../services/supabase.js';
+import {
+  getOfflineCategories,
+  isOfflineModeEnabled,
+} from '../../utils/offlineStore.js';
 
 const CategoriesView = ({ onBack, onSelectCategory }) => {
   const [categories, setCategories] = useState([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    let active = true;
+
     const fetchCategories = async () => {
-      setLoading(true);
+      const offlineCats = getOfflineCategories();
+      if ((isOfflineModeEnabled() || !navigator.onLine) && offlineCats.length > 0) {
+        if (active) {
+          setCategories(offlineCats);
+          setLoading(false);
+        }
+        return;
+      }
+
+      if (active) setLoading(true);
       const { data, error } = await supabase
         .from('categories')
         .select('*')
         .order('id', { ascending: true });
 
+      if (!active) return;
       if (error) {
         console.error('Error cargando categorías:', error);
+        setCategories(offlineCats);
       } else {
-        setCategories(data || []);
+        setCategories(data || offlineCats);
       }
       setLoading(false);
     };
 
     fetchCategories();
+    return () => {
+      active = false;
+    };
   }, []);
 
   if (loading) {

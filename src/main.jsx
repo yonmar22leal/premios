@@ -21,6 +21,14 @@ if (typeof FontFace !== 'undefined') {
     });
 }
 
+if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && import.meta.env.PROD) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register(assetUrl('sw.js')).catch((err) => {
+      console.warn('No se pudo registrar Service Worker offline:', err);
+    });
+  });
+}
+
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <App />

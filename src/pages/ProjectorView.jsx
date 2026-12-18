@@ -6,6 +6,15 @@ import { supabase } from '../services/supabase.js';
 import { getVoteUrl } from '../utils/assets.js';
 import { preloadMediaUrls } from '../utils/imageCache.js';
 import {
+  getLocalPresentationState,
+  getOfflineCategoryName,
+  getOfflineNomineesForCategory,
+  isOfflineModeEnabled,
+  refreshOfflineCatalogQuietly,
+  saveLocalPresentationState,
+  subscribeLocalControlEvents,
+} from '../utils/offlineStore.js';
+import {
   getStoredTheme,
   isValidTheme,
   resolveTheme,
@@ -31,9 +40,19 @@ const ProjectorView = () => {
 
   const cacheRef = useRef({ categories: {} });
   const lastStateJsonRef = useRef(null);
+  const offlineModeRef = useRef(isOfflineModeEnabled());
 
   const preloadAllNomineeMedia = useCallback(async () => {
     try {
+      const catalog = await refreshOfflineCatalogQuietly();
+      if (catalog?.nominees?.length) {
+        preloadMediaUrls(
+          catalog.nominees.map((item) => item.img_url),
+          { concurrency: 4 }
+        );
+        return;
+      }
+      if (!navigator.onLine) return;
       const { data } = await supabase
         .from('nominees')
         .select('img_url')
@@ -60,15 +79,30 @@ const ProjectorView = () => {
       return;
     }
 
+    const offlineList = getOfflineNomineesForCategory(categoryId);
+    if (offlineList.length > 0 && (offlineModeRef.current || !navigator.onLine)) {
+      cacheRef.current[categoryId] = offlineList;
+      setNominees(offlineList);
+      preloadMediaUrls(
+        offlineList.map((n) => n.img_url),
+        { concurrency: 6 }
+      );
+      return;
+    }
+
     try {
       const { data: joins, error: joinsError } = await supabase
         .from('nominee_categories')
         .select('nominee_id')
         .eq('category_id', categoryId);
 
-      if (joinsError || !joins || joins.length === 0) {
-        setNominees([]);
-        cacheRef.current[categoryId] = [];
+      if (joinsError) {
+        throw joinsError;
+      }
+
+      if (!joins || joins.length === 0) {
+        setNominees(offlineList);
+        cacheRef.current[categoryId] = offlineList;
         return;
       }
 
@@ -79,10 +113,7 @@ const ProjectorView = () => {
         .in('id', nomineeIds);
 
       if (nomineesError) {
-        console.error('Error nominees', nomineesError);
-        setNominees([]);
-        cacheRef.current[categoryId] = [];
-        return;
+        throw nomineesError;
       }
 
       const result = nomineesData || [];
@@ -93,15 +124,25 @@ const ProjectorView = () => {
         { concurrency: 6 }
       );
     } catch (err) {
-      console.error('Error loadNominees', err);
-      setNominees([]);
-      cacheRef.current[categoryId] = [];
+      console.error('Error loadNominees (usando respaldo offline si existe)', err);
+      setNominees(offlineList);
+      cacheRef.current[categoryId] = offlineList;
+      preloadMediaUrls(
+        offlineList.map((n) => n.img_url),
+        { concurrency: 6 }
+      );
     }
   }, []);
 
   const loadCategoryName = useCallback(async (categoryId) => {
     if (cacheRef.current.categories[categoryId]) {
       return cacheRef.current.categories[categoryId];
+    }
+
+    const offlineCat = getOfflineCategoryName(categoryId);
+    if (offlineCat && (offlineModeRef.current || !navigator.onLine)) {
+      cacheRef.current.categories[categoryId] = offlineCat;
+      return offlineCat;
     }
 
     try {
@@ -112,7 +153,7 @@ const ProjectorView = () => {
         .single();
 
       if (error || !data) {
-        const fallback = { id: categoryId, name: `Categoría ${categoryId}` };
+        const fallback = offlineCat || { id: categoryId, name: `Categoría ${categoryId}` };
         cacheRef.current.categories[categoryId] = fallback;
         return fallback;
       }
@@ -121,14 +162,52 @@ const ProjectorView = () => {
       return data;
     } catch (err) {
       console.error('Error loadCategoryName', err);
-      const fallback = { id: categoryId, name: `Categoría ${categoryId}` };
+      const fallback = offlineCat || { id: categoryId, name: `Categoría ${categoryId}` };
       cacheRef.current.categories[categoryId] = fallback;
       return fallback;
     }
   }, []);
 
+  const applyStateSnapshot = useCallback(
+    async (stateData) => {
+      if (!stateData) return;
+      const serialized = JSON.stringify({
+        current_view: stateData.current_view,
+        current_category_id: stateData.current_category_id,
+        is_voting_open: stateData.is_voting_open,
+      });
+      if (serialized === lastStateJsonRef.current) return;
+
+      lastStateJsonRef.current = serialized;
+      saveLocalPresentationState(stateData);
+      setState(stateData);
+
+      const { current_view, current_category_id } = stateData;
+
+      if (current_category_id) {
+        const cat = await loadCategoryName(current_category_id);
+        setActiveCategoryName(cat);
+      } else {
+        setActiveCategoryName(null);
+      }
+
+      if ((current_view === 'nominees' || current_view === 'voting') && current_category_id) {
+        await loadNominees(current_category_id);
+      } else {
+        setNominees(null);
+      }
+    },
+    [loadCategoryName, loadNominees]
+  );
+
   const fetchState = useCallback(
     async (isInitial) => {
+      if (offlineModeRef.current || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+        await applyStateSnapshot(getLocalPresentationState());
+        if (isInitial) setLoading(false);
+        return;
+      }
+
       try {
         const { data: stateData, error } = await supabase
           .from('presentation_state')
@@ -138,118 +217,129 @@ const ProjectorView = () => {
 
         if (error || !stateData) {
           console.error('Error al obtener presentation_state', error);
-          if (isInitial) setLoading(false);
+          if (isInitial) {
+            await applyStateSnapshot(getLocalPresentationState());
+            setLoading(false);
+          }
           return;
         }
 
-        const serialized = JSON.stringify(stateData);
-        if (serialized === lastStateJsonRef.current) {
-          if (isInitial) setLoading(false);
-          return;
-        }
-        lastStateJsonRef.current = serialized;
-        setState(stateData);
-
-        const { current_view, current_category_id } = stateData;
-
-        if (current_category_id) {
-          const cat = await loadCategoryName(current_category_id);
-          setActiveCategoryName(cat);
-        } else {
-          setActiveCategoryName(null);
-        }
-
-        if ((current_view === 'nominees' || current_view === 'voting') && current_category_id) {
-          await loadNominees(current_category_id);
-        } else {
-          setNominees(null);
-        }
-
+        await applyStateSnapshot(stateData);
         if (isInitial) setLoading(false);
       } catch (err) {
         console.error('Error en fetchState', err);
-        if (isInitial) setLoading(false);
+        if (isInitial) {
+          await applyStateSnapshot(getLocalPresentationState());
+          setLoading(false);
+        }
       }
     },
-    [loadCategoryName, loadNominees]
+    [applyStateSnapshot]
   );
 
-  // Fetch inicial + broadcast + polling
+  // Fetch inicial + broadcast + bus local offline + polling
   useEffect(() => {
     const initTimeout = setTimeout(() => {
       fetchState(true);
-      preloadAllNomineeMedia();
+      if (navigator.onLine) {
+        preloadAllNomineeMedia();
+      }
     }, 0);
+
+    const handleControlEvent = (eventName, payload) => {
+      if (eventName === 'state_update' && payload) {
+        applyStateSnapshot(payload);
+      } else if (eventName === 'refresh') {
+        fetchState(false);
+      } else if (eventName === 'refresh_catalog') {
+        cacheRef.current = { categories: {} };
+        lastStateJsonRef.current = null;
+        fetchState(false);
+        preloadAllNomineeMedia();
+      } else if (eventName === 'present_nominee') {
+        const nominee = payload?.nominee || payload || null;
+        if (nominee && nominee.video_url) {
+          setRemotePresentation(nominee);
+        }
+      } else if (eventName === 'stop_presentation') {
+        setRemotePresentation(null);
+      } else if (eventName === 'toggle_qr') {
+        setQrOverlay({
+          show: Boolean(payload?.show),
+          url: payload?.url || getVoteUrl(false),
+        });
+      } else if (eventName === 'reveal_step') {
+        if (!payload || payload.count === null || payload.count === undefined) {
+          setStepReveal(null);
+        } else {
+          setStepReveal({
+            categoryId: payload.categoryId,
+            count: Number(payload.count),
+          });
+        }
+      } else if (eventName === 'set_theme') {
+        if (payload && isValidTheme(payload.theme)) {
+          storeTheme(payload.theme);
+          setThemeId(payload.theme);
+        }
+      } else if (eventName === 'offline_mode') {
+        offlineModeRef.current = Boolean(payload?.enabled);
+      }
+    };
+
+    const unsubscribeLocal = subscribeLocalControlEvents(({ event, payload }) => {
+      handleControlEvent(event, payload);
+    });
 
     const channel = supabase.channel('presentation_control');
 
     channel.on('broadcast', { event: 'refresh' }, () => {
-      fetchState(false);
+      handleControlEvent('refresh');
     });
 
     channel.on('broadcast', { event: 'refresh_catalog' }, () => {
-      cacheRef.current = { categories: {} };
-      lastStateJsonRef.current = null;
-      fetchState(false);
-      preloadAllNomineeMedia();
+      handleControlEvent('refresh_catalog');
     });
 
-    channel.on('broadcast', { event: 'present_nominee' }, (payload) => {
-      const nominee = payload.nominee || payload.payload?.nominee || null;
-      if (nominee && nominee.video_url) {
-        setRemotePresentation(nominee);
-      }
+    channel.on('broadcast', { event: 'present_nominee' }, (msg) => {
+      handleControlEvent('present_nominee', msg.nominee || msg.payload?.nominee);
     });
 
     channel.on('broadcast', { event: 'stop_presentation' }, () => {
-      setRemotePresentation(null);
+      handleControlEvent('stop_presentation');
     });
 
-    channel.on('broadcast', { event: 'toggle_qr' }, (payload) => {
-      const data = payload.payload || payload;
-      setQrOverlay({
-        show: Boolean(data?.show),
-        url: data?.url || getVoteUrl(false),
-      });
+    channel.on('broadcast', { event: 'toggle_qr' }, (msg) => {
+      handleControlEvent('toggle_qr', msg.payload || msg);
     });
 
-    channel.on('broadcast', { event: 'reveal_step' }, (payload) => {
-      const data = payload.payload || payload;
-      if (!data || data.count === null || data.count === undefined) {
-        setStepReveal(null);
-      } else {
-        setStepReveal({
-          categoryId: data.categoryId,
-          count: Number(data.count),
-        });
-      }
+    channel.on('broadcast', { event: 'reveal_step' }, (msg) => {
+      handleControlEvent('reveal_step', msg.payload || msg);
     });
 
-    channel.on('broadcast', { event: 'set_theme' }, (payload) => {
-      const data = payload.payload || payload;
-      if (data && isValidTheme(data.theme)) {
-        storeTheme(data.theme);
-        setThemeId(data.theme);
-      }
+    channel.on('broadcast', { event: 'set_theme' }, (msg) => {
+      handleControlEvent('set_theme', msg.payload || msg);
     });
 
     channel.subscribe((status) => {
-      // Al conectar, pedimos al panel de control el fondo elegido actualmente
       if (status === 'SUBSCRIBED') {
         channel.send({ type: 'broadcast', event: 'request_theme', payload: {} });
       }
     });
 
     const interval = setInterval(() => {
-      fetchState(false);
+      if (!offlineModeRef.current && navigator.onLine) {
+        fetchState(false);
+      }
     }, 500);
 
     return () => {
       clearTimeout(initTimeout);
+      unsubscribeLocal();
       supabase.removeChannel(channel);
       clearInterval(interval);
     };
-  }, [fetchState, preloadAllNomineeMedia]);
+  }, [applyStateSnapshot, fetchState, preloadAllNomineeMedia]);
 
   if (loading || !state) {
     return (

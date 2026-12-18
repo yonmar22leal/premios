@@ -119,7 +119,10 @@ export function resolveCachedMediaUrl(resolvedUrl) {
  * Precarga una lista de URLs crudas (tal como vienen de Supabase) con concurrencia controlada
  * para no saturar conexiones lentas.
  */
-export async function preloadMediaUrls(rawUrls = [], { concurrency = 4 } = {}) {
+export async function preloadMediaUrls(
+  rawUrls = [],
+  { concurrency = 4, onProgress } = {}
+) {
   const uniqueResolved = [];
   const seen = new Set();
 
@@ -127,20 +130,29 @@ export async function preloadMediaUrls(rawUrls = [], { concurrency = 4 } = {}) {
     if (!raw) continue;
     const resolved = mediaUrl(raw);
     const key = normalizeCacheKey(resolved);
-    if (!key || seen.has(key) || memoryUrlMap.has(key)) continue;
+    if (!key || seen.has(key)) continue;
     seen.add(key);
     uniqueResolved.push(resolved);
   }
 
-  if (uniqueResolved.length === 0) return;
+  const total = uniqueResolved.length;
+  if (total === 0) {
+    onProgress?.({ done: 0, total: 0 });
+    return;
+  }
+
+  let done = 0;
+  onProgress?.({ done: 0, total });
 
   let cursor = 0;
-  const workerCount = Math.min(concurrency, uniqueResolved.length);
+  const workerCount = Math.min(concurrency, total);
   const workers = Array.from({ length: workerCount }, async () => {
-    while (cursor < uniqueResolved.length) {
+    while (cursor < total) {
       const idx = cursor;
       cursor += 1;
       await resolveCachedMediaUrl(uniqueResolved[idx]);
+      done += 1;
+      onProgress?.({ done, total });
     }
   });
 

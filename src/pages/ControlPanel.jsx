@@ -1,10 +1,32 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Check, Copy, ExternalLink, FolderKanban, QrCode, X } from 'lucide-react';
+import {
+  Check,
+  Copy,
+  Download,
+  ExternalLink,
+  FolderKanban,
+  QrCode,
+  Wifi,
+  WifiOff,
+  X,
+} from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { supabase } from '../services/supabase.js';
 import { getVoteUrl } from '../utils/assets.js';
 import { getStoredTheme, storeTheme } from '../utils/projectorTheme.js';
+import {
+  getLocalPresentationState,
+  getOfflineCatalog,
+  getOfflineCategories,
+  getOfflineNomineesForCategory,
+  isOfflineModeEnabled,
+  postLocalControlEvent,
+  refreshOfflineCatalogQuietly,
+  saveLocalPresentationState,
+  setOfflineModeEnabled,
+  syncAllForOffline,
+} from '../utils/offlineStore.js';
 import drumrollSfx from '/audio/drumroll.mp3';
 import winnerSfx from '/audio/winner.mp3';
 import StateInfo from '../components/controlpanel/StateInfo.jsx';
@@ -30,47 +52,102 @@ const ControlPanel = () => {
   const [stepRevealCount, setStepRevealCount] = useState(null);
   const [isAutoStepping, setIsAutoStepping] = useState(false);
   const [projectorTheme, setProjectorTheme] = useState(getStoredTheme);
+  const [offlineMode, setOfflineMode] = useState(isOfflineModeEnabled);
+  const [offlineInfo, setOfflineInfo] = useState(() => {
+    const cat = getOfflineCatalog();
+    return cat
+      ? {
+          categoriesCount: cat.categories.length,
+          nomineesCount: cat.nominees.length,
+          updatedAt: cat.updatedAt,
+        }
+      : null;
+  });
+  const [syncingOffline, setSyncingOffline] = useState(false);
+  const [syncProgressText, setSyncProgressText] = useState('');
 
   const controlChannelRef = useRef(null);
   const themeRef = useRef(projectorTheme);
+  const offlineModeRef = useRef(offlineMode);
 
   const publicVoteUrl = useMemo(() => getVoteUrl(false), []);
 
   const adminVoteUrl = useMemo(() => getVoteUrl(true), []);
 
-  // Carga inicial de datos
+  // Carga inicial de datos (con respaldo automático offline)
   useEffect(() => {
+    let active = true;
+
     const load = async () => {
-      setLoadingState(true);
-      setErrorMsg('');
+      const offlineCats = getOfflineCategories();
+      const localSt = getLocalPresentationState();
 
-      const { data: st, error: stError } = await supabase
-        .from('presentation_state')
-        .select('*')
-        .eq('id', 1)
-        .single();
-
-      if (stError) {
-        console.error(stError);
-        setErrorMsg('No se pudo cargar el estado de presentación.');
-      } else {
-        setState(st);
+      if (offlineModeRef.current || !navigator.onLine) {
+        if (active) {
+          setState(localSt);
+          setCategories(offlineCats);
+          setLoadingState(false);
+          if (offlineCats.length === 0) {
+            setErrorMsg('Aún no descargaste los datos para Modo Offline. Conéctate una vez y pulsa "Preparar Modo Offline".');
+          }
+        }
+        return;
       }
 
-      const { data: cats, error: catsError } = await supabase
-        .from('categories')
-        .select('*')
-        .order('id', { ascending: true });
-
-      if (catsError) {
-        console.error(catsError);
-      } else {
-        setCategories(cats || []);
+      if (active) {
+        setLoadingState(true);
+        setErrorMsg('');
       }
 
-      setLoadingState(false);
+      try {
+        const [{ data: st, error: stError }, { data: cats, error: catsError }] =
+          await Promise.all([
+            supabase.from('presentation_state').select('*').eq('id', 1).single(),
+            supabase.from('categories').select('*').order('id', { ascending: true }),
+          ]);
+
+        if (!active) return;
+
+        if (stError || !st) {
+          console.error(stError);
+          setState(localSt);
+        } else {
+          saveLocalPresentationState(st);
+          setState(st);
+        }
+
+        if (catsError || !cats) {
+          console.error(catsError);
+          setCategories(offlineCats);
+        } else {
+          setCategories(cats);
+        }
+
+        // Mantener catálogo offline actualizado en segundo plano
+        refreshOfflineCatalogQuietly().then((saved) => {
+          if (active && saved) {
+            setOfflineInfo({
+              categoriesCount: saved.categories.length,
+              nomineesCount: saved.nominees.length,
+              updatedAt: saved.updatedAt,
+            });
+          }
+        });
+      } catch (err) {
+        console.error(err);
+        if (active) {
+          setState(localSt);
+          setCategories(offlineCats);
+        }
+      } finally {
+        if (active) setLoadingState(false);
+      }
     };
+
     load();
+    return () => {
+      active = false;
+    };
   }, []);
 
   // Suscripción realtime al estado y canal de control persistente
@@ -111,7 +188,7 @@ const ControlPanel = () => {
     };
   }, []);
 
-  // Cargar votos de la categoría activa
+  // Cargar votos de la categoría activa (solo cuando hay internet)
   const fetchVotesForCategory = useCallback(async (categoryId) => {
     if (!categoryId) {
       setVoteCounts({});
@@ -119,25 +196,31 @@ const ControlPanel = () => {
       return;
     }
 
-    const { data, error } = await supabase
-      .from('votes')
-      .select('nominee_id')
-      .eq('category_id', categoryId);
+    if (!navigator.onLine) return;
 
-    if (error) {
-      console.error('Error cargando votos:', error);
-      return;
+    try {
+      const { data, error } = await supabase
+        .from('votes')
+        .select('nominee_id')
+        .eq('category_id', categoryId);
+
+      if (error) {
+        console.error('Error cargando votos:', error);
+        return;
+      }
+
+      const counts = {};
+      (data || []).forEach((v) => {
+        counts[v.nominee_id] = (counts[v.nominee_id] || 0) + 1;
+      });
+      setVoteCounts(counts);
+      setTotalVotes(data?.length || 0);
+    } catch {
+      // Ignorar si se perdió la conexión temporalmente
     }
-
-    const counts = {};
-    (data || []).forEach((v) => {
-      counts[v.nominee_id] = (counts[v.nominee_id] || 0) + 1;
-    });
-    setVoteCounts(counts);
-    setTotalVotes(data?.length || 0);
   }, []);
 
-  // Cargar nominados cuando cambie la categoría
+  // Cargar nominados cuando cambie la categoría (usa respaldo offline primero en modo offline)
   useEffect(() => {
     let active = true;
     const categoryId = state?.current_category_id;
@@ -154,6 +237,13 @@ const ControlPanel = () => {
         return;
       }
 
+      const offlineNoms = getOfflineNomineesForCategory(categoryId);
+      if (offlineNoms.length > 0 && (offlineModeRef.current || !navigator.onLine)) {
+        if (active) setNomineesList(offlineNoms);
+        if (navigator.onLine) fetchVotesForCategory(categoryId);
+        return;
+      }
+
       try {
         const [{ data: joins, error: joinsError }] = await Promise.all([
           supabase
@@ -165,8 +255,12 @@ const ControlPanel = () => {
 
         if (!active) return;
 
-        if (joinsError || !joins?.length) {
-          setNomineesList([]);
+        if (joinsError) {
+          throw joinsError;
+        }
+
+        if (!joins?.length) {
+          setNomineesList(offlineNoms);
           return;
         }
 
@@ -180,15 +274,13 @@ const ControlPanel = () => {
 
         if (!active) return;
         if (nomsError) {
-          console.error('Error loading nominees for control panel', nomsError);
-          setNomineesList([]);
-          return;
+          throw nomsError;
         }
 
         setNomineesList(noms || []);
       } catch (e) {
-        console.error('Error loading nominees', e);
-        if (active) setNomineesList([]);
+        console.error('Error loading nominees (usando respaldo offline)', e);
+        if (active) setNomineesList(offlineNoms);
       }
     };
 
@@ -220,6 +312,11 @@ const ControlPanel = () => {
   }, [state?.current_category_id, fetchVotesForCategory]);
 
   const sendControlBroadcast = useCallback(async (event, payload) => {
+    // Siempre enviar primero por el bus local (instantáneo y 100% offline en la misma PC)
+    postLocalControlEvent(event, payload);
+
+    if (!navigator.onLine) return;
+
     try {
       const chan = controlChannelRef.current;
       if (!chan) return;
@@ -233,32 +330,91 @@ const ControlPanel = () => {
     }
   }, []);
 
-  // Función para actualizar estado
+  // Función para actualizar estado (instantánea localmente; en modo offline no bloquea la vista)
   const updateState = useCallback(
     async (patch) => {
       if (!state) return;
-      setLoadingAction(true);
       setErrorMsg('');
 
-      const { data, error } = await supabase
-        .from('presentation_state')
-        .update(patch)
-        .eq('id', 1)
-        .select('*')
-        .single();
+      const nextLocal = saveLocalPresentationState({ ...state, ...patch });
+      setState(nextLocal);
+      postLocalControlEvent('state_update', nextLocal);
 
-      if (error) {
-        console.error(error);
-        setErrorMsg('Error al actualizar el estado.');
-      } else {
-        setState(data);
-        await sendControlBroadcast('refresh', { ts: new Date().toISOString() });
+      if (offlineModeRef.current && !navigator.onLine) {
+        return;
       }
 
-      setLoadingAction(false);
+      setLoadingAction(!offlineModeRef.current);
+
+      try {
+        const { data, error } = await supabase
+          .from('presentation_state')
+          .update(patch)
+          .eq('id', 1)
+          .select('*')
+          .single();
+
+        if (error) {
+          console.error(error);
+          if (!offlineModeRef.current) {
+            setErrorMsg('Error al actualizar en Supabase (el proyector local sí cambió).');
+          }
+        } else if (data) {
+          saveLocalPresentationState(data);
+          setState(data);
+          await sendControlBroadcast('refresh', { ts: new Date().toISOString() });
+        }
+      } catch (err) {
+        console.warn('Error de red al actualizar presentation_state:', err);
+      } finally {
+        setLoadingAction(false);
+      }
     },
     [state, sendControlBroadcast]
   );
+
+  const handlePrepareOffline = async () => {
+    if (syncingOffline) return;
+    setSyncingOffline(true);
+    setErrorMsg('');
+    setSyncProgressText('Preparando catálogo y fotos...');
+
+    try {
+      const summary = await syncAllForOffline({
+        onProgress: ({ label }) => {
+          if (label) setSyncProgressText(label);
+        },
+      });
+      setOfflineInfo({
+        categoriesCount: summary.categoriesCount,
+        nomineesCount: summary.nomineesCount,
+        updatedAt: summary.updatedAt,
+      });
+      const freshCats = getOfflineCategories();
+      if (freshCats.length > 0) setCategories(freshCats);
+      setSyncProgressText(
+        `¡Listo! ${summary.categoriesCount} categorías, ${summary.nomineesCount} nominados y ${summary.photosCount} fotos guardadas offline.`
+      );
+    } catch (err) {
+      console.error(err);
+      setSyncProgressText('');
+      setErrorMsg('Necesitas internet en este momento para descargar los datos offline.');
+    } finally {
+      setSyncingOffline(false);
+    }
+  };
+
+  const handleToggleOfflineMode = () => {
+    const next = !offlineMode;
+    if (next && !offlineInfo) {
+      setErrorMsg('Primero pulsa "Preparar Modo Offline" con internet para descargar las fotos y categorías.');
+      return;
+    }
+    offlineModeRef.current = next;
+    setOfflineMode(next);
+    setOfflineModeEnabled(next);
+    setErrorMsg('');
+  };
 
   // Cambiar el fondo del proyector en vivo
   const changeProjectorTheme = async (themeId) => {
@@ -496,6 +652,72 @@ const ControlPanel = () => {
       </header>
 
       <main className="flex-1 px-4 sm:px-6 py-6 max-w-5xl w-full mx-auto flex flex-col gap-5">
+        {/* Barra de Modo Offline */}
+        <section
+          className={`rounded-2xl border p-4 backdrop-blur-md transition ${
+            offlineMode
+              ? 'bg-emerald-950/55 border-emerald-400/45'
+              : 'bg-slate-900/75 border-white/15'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2">
+                {offlineMode ? (
+                  <WifiOff className="w-4 h-4 text-emerald-300" />
+                ) : (
+                  <Wifi className="w-4 h-4 text-sky-300" />
+                )}
+                <h2 className="text-sm font-bold text-white">
+                  {offlineMode
+                    ? 'Modo Offline ACTIVO (presentación sin internet)'
+                    : 'Modo Offline disponible'}
+                </h2>
+              </div>
+              <p className="text-xs text-slate-300">
+                {syncProgressText ||
+                  (offlineInfo
+                    ? `Guardado offline: ${offlineInfo.categoriesCount} categorías y ${offlineInfo.nomineesCount} nominados con sus fotos. Solo al revelar ganador se usa internet.`
+                    : 'Descarga categorías, nominados, fotos e interfaz para presentar sin internet (internet solo al buscar ganador).')}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={syncingOffline}
+                onClick={handlePrepareOffline}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-sky-500 hover:bg-sky-400 text-slate-950 transition disabled:opacity-60"
+              >
+                <Download className="w-3.5 h-3.5" />
+                {syncingOffline ? 'Descargando...' : 'Preparar Modo Offline'}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleToggleOfflineMode}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border transition ${
+                  offlineMode
+                    ? 'bg-emerald-400 text-slate-950 border-emerald-300'
+                    : 'bg-white/10 hover:bg-white/15 text-white border-white/20'
+                }`}
+              >
+                {offlineMode ? (
+                  <>
+                    <WifiOff className="w-3.5 h-3.5" />
+                    Desactivar Offline
+                  </>
+                ) : (
+                  <>
+                    <WifiOff className="w-3.5 h-3.5" />
+                    Activar Modo Offline
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </section>
+
         <StateInfo
           state={state}
           categories={categories}
