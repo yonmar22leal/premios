@@ -72,6 +72,7 @@ const ControlPanel = () => {
   const themeRef = useRef(projectorTheme);
   const offlineModeRef = useRef(offlineMode);
   const pendingPatchRef = useRef(null);
+  const stepRevealRef = useRef({ categoryId: null, count: null });
 
   const publicVoteUrl = useMemo(() => getVoteUrl(false), []);
 
@@ -180,6 +181,17 @@ const ControlPanel = () => {
           chan.send({ type: 'broadcast', event: 'set_theme', payload });
         }
       })
+      .on('broadcast', { event: 'request_reveal_step' }, () => {
+        const current = stepRevealRef.current;
+        if (!current?.categoryId || typeof current.count !== 'number') return;
+        const chan = controlChannelRef.current;
+        if (!chan) return;
+        if (typeof chan.httpSend === 'function') {
+          chan.httpSend('reveal_step', current).catch(() => {});
+        } else {
+          chan.send({ type: 'broadcast', event: 'reveal_step', payload: current });
+        }
+      })
       .subscribe();
 
     controlChannelRef.current = controlChan;
@@ -229,6 +241,7 @@ const ControlPanel = () => {
     const categoryId = state?.current_category_id;
 
     const loadNoms = async () => {
+      stepRevealRef.current = { categoryId: categoryId || null, count: null };
       setStepRevealCount(null);
       setIsAutoStepping(false);
       if (!categoryId) {
@@ -273,7 +286,8 @@ const ControlPanel = () => {
           .in(
             'id',
             joins.map((j) => j.nominee_id)
-          );
+          )
+          .order('id', { ascending: true });
 
         if (!active) return;
         if (nomsError) {
@@ -506,11 +520,12 @@ const ControlPanel = () => {
 
     const nextTimer = setTimeout(() => {
       const nextCount = stepRevealCount + 1;
-      setStepRevealCount(nextCount);
-      sendControlBroadcast('reveal_step', {
+      stepRevealRef.current = {
         categoryId: state.current_category_id,
         count: nextCount,
-      });
+      };
+      setStepRevealCount(nextCount);
+      sendControlBroadcast('reveal_step', stepRevealRef.current);
     }, 3150);
 
     return () => clearTimeout(nextTimer);
@@ -525,12 +540,13 @@ const ControlPanel = () => {
   // Mostrar todos los nominados (modo normal)
   const showAllNominees = async () => {
     if (!state?.current_category_id) return;
-    setIsAutoStepping(false);
-    setStepRevealCount(null);
-    await sendControlBroadcast('reveal_step', {
+    stepRevealRef.current = {
       categoryId: state.current_category_id,
       count: null,
-    });
+    };
+    setIsAutoStepping(false);
+    setStepRevealCount(null);
+    await sendControlBroadcast('reveal_step', stepRevealRef.current);
     if (state.current_view !== 'nominees') {
       await updateState({
         current_view: 'nominees',
@@ -543,12 +559,13 @@ const ControlPanel = () => {
   const startStepReveal = async () => {
     if (!state?.current_category_id || nomineesList.length === 0) return;
     const initialCount = 1;
-    setStepRevealCount(initialCount);
-    setIsAutoStepping(nomineesList.length > 1);
-    await sendControlBroadcast('reveal_step', {
+    stepRevealRef.current = {
       categoryId: state.current_category_id,
       count: initialCount,
-    });
+    };
+    setStepRevealCount(initialCount);
+    setIsAutoStepping(nomineesList.length > 1);
+    await sendControlBroadcast('reveal_step', stepRevealRef.current);
     if (state.current_view !== 'nominees') {
       await updateState({
         current_view: 'nominees',
@@ -560,12 +577,13 @@ const ControlPanel = () => {
   const setStepCount = async (nextCount) => {
     if (!state?.current_category_id) return;
     const clamped = Math.max(1, Math.min(nextCount, nomineesList.length || 1));
-    setIsAutoStepping(false);
-    setStepRevealCount(clamped);
-    await sendControlBroadcast('reveal_step', {
+    stepRevealRef.current = {
       categoryId: state.current_category_id,
       count: clamped,
-    });
+    };
+    setIsAutoStepping(false);
+    setStepRevealCount(clamped);
+    await sendControlBroadcast('reveal_step', stepRevealRef.current);
   };
 
   const copyToClipboard = async (text, tag) => {

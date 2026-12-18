@@ -110,7 +110,8 @@ const ProjectorView = () => {
       const { data: nomineesData, error: nomineesError } = await supabase
         .from('nominees')
         .select('id, name, img_url, video_url')
-        .in('id', nomineeIds);
+        .in('id', nomineeIds)
+        .order('id', { ascending: true });
 
       if (nomineesError) {
         throw nomineesError;

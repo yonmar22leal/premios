@@ -3,6 +3,7 @@ import { CheckCircle2, Clock, Lock, Send, ShieldCheck, Trophy } from 'lucide-rea
 import { supabase } from '../services/supabase.js';
 import { mediaUrl } from '../utils/assets.js';
 import { preloadMediaUrls, useCachedMediaSrc } from '../utils/imageCache.js';
+import { subscribeLocalControlEvents } from '../utils/offlineStore.js';
 import { getVotedNomineeId, markCategoryVoted } from '../utils/votingCache.js';
 import CategorySelector from '../components/votingpage/CategorySelector.jsx';
 import NomineesGrid from '../components/votingpage/NomineesGrid.jsx';
@@ -20,6 +21,7 @@ const VotingPage = ({ isAdmin = false }) => {
   const [errorMsg, setErrorMsg] = useState('');
   const [alreadyVoted, setAlreadyVoted] = useState(false);
   const [presentationState, setPresentationState] = useState(null);
+  const [stepReveal, setStepReveal] = useState(null); // { categoryId, count } | null
 
   // Cargar categorías
   useEffect(() => {
@@ -73,6 +75,38 @@ const VotingPage = ({ isAdmin = false }) => {
       )
       .subscribe();
 
+    const applyRevealPayload = (data) => {
+      if (!data || data.count === null || data.count === undefined) {
+        setStepReveal(null);
+      } else {
+        setStepReveal({
+          categoryId: data.categoryId,
+          count: Number(data.count),
+        });
+      }
+    };
+
+    const unsubscribeLocal = subscribeLocalControlEvents(({ event, payload }) => {
+      if (event === 'reveal_step') {
+        applyRevealPayload(payload);
+      }
+    });
+
+    const controlChan = supabase
+      .channel('presentation_control')
+      .on('broadcast', { event: 'reveal_step' }, (msg) => {
+        applyRevealPayload(msg.payload || msg);
+      })
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          controlChan.send({
+            type: 'broadcast',
+            event: 'request_reveal_step',
+            payload: {},
+          });
+        }
+      });
+
     syncState();
 
     const onFocusOrOnline = () => syncState();
@@ -86,7 +120,9 @@ const VotingPage = ({ isAdmin = false }) => {
       window.removeEventListener('focus', onFocusOrOnline);
       window.removeEventListener('online', onFocusOrOnline);
       clearInterval(fallbackPoll);
+      unsubscribeLocal();
       supabase.removeChannel(channel);
+      supabase.removeChannel(controlChan);
     };
   }, []);
 
@@ -140,7 +176,8 @@ const VotingPage = ({ isAdmin = false }) => {
         .in(
           'id',
           joins.map((j) => j.nominee_id)
-        );
+        )
+        .order('id', { ascending: true });
 
       if (!active) return;
       const list = nomineesData || [];
@@ -214,6 +251,14 @@ const VotingPage = ({ isAdmin = false }) => {
   const votedNominee = nominees.find(
     (n) => String(n.id) === String(votedNomineeId)
   );
+  const isStepping =
+    stepReveal &&
+    selectedCategoryId &&
+    String(stepReveal.categoryId) === String(selectedCategoryId) &&
+    typeof stepReveal.count === 'number';
+  const visibleNominees = isStepping
+    ? nominees.slice(0, Math.max(0, stepReveal.count))
+    : nominees;
 
   return (
     <div className="min-h-screen bg-slate-950/65 backdrop-blur-sm text-white flex flex-col">
@@ -291,20 +336,29 @@ const VotingPage = ({ isAdmin = false }) => {
               </p>
             </div>
           ) : (
-            <NomineesGrid
-              nominees={nominees}
-              selectedNomineeId={selectedNomineeId}
-              votedNomineeId={votedNomineeId}
-              onSelectNominee={(id) => {
-                if (!alreadyVoted && !sendingVote) {
-                  setSelectedNomineeId(id);
-                  setErrorMsg('');
-                }
-              }}
-              sendingVote={sendingVote}
-              alreadyVoted={alreadyVoted}
-              loadingNominees={loadingNominees}
-            />
+            <div className="space-y-3">
+              {isStepping && visibleNominees.length < nominees.length && (
+                <div className="text-center">
+                  <span className="inline-flex items-center px-3.5 py-1 rounded-full bg-amber-400/15 border border-amber-300/35 text-amber-200 text-xs font-semibold">
+                    Presentando nominados ({visibleNominees.length} de {nominees.length})...
+                  </span>
+                </div>
+              )}
+              <NomineesGrid
+                nominees={visibleNominees}
+                selectedNomineeId={selectedNomineeId}
+                votedNomineeId={votedNomineeId}
+                onSelectNominee={(id) => {
+                  if (!alreadyVoted && !sendingVote) {
+                    setSelectedNomineeId(id);
+                    setErrorMsg('');
+                  }
+                }}
+                sendingVote={sendingVote}
+                alreadyVoted={alreadyVoted}
+                loadingNominees={loadingNominees}
+              />
+            </div>
           )
         ) : selectedCategoryId && !isCategoryActive ? (
           <div className="text-center py-12 px-6 rounded-3xl bg-slate-900/60 backdrop-blur-md border border-white/10">
