@@ -4,6 +4,7 @@ import {
   buildPopoutClipPolygon,
   parseFramingFromUrl,
 } from '../utils/cutoutFraming.js';
+import { useCachedMediaSrc } from '../utils/imageCache.js';
 
 /**
  * Avatar circular donde el recorte de la persona sobresale por arriba y por los lados
@@ -22,6 +23,7 @@ const PopoutAvatar = ({
   const resolvedSrc = src ? mediaUrl(src) : '';
   const { cutPercent, curvePercent } = parseFramingFromUrl(resolvedSrc);
   const clipPolygon = buildPopoutClipPolygon(cutPercent, curvePercent);
+  const displaySrc = useCachedMediaSrc(resolvedSrc);
 
   return (
     <div className={`relative shrink-0 select-none ${sizeClass} ${className}`}>
@@ -41,12 +43,14 @@ const PopoutAvatar = ({
             clipPath: clipPolygon,
           }}
         >
-          <img
-            src={resolvedSrc}
-            alt={alt}
-            loading="lazy"
-            className="w-full h-full object-contain object-bottom drop-shadow-[0_8px_14px_rgba(0,0,0,0.55)]"
-          />
+          {displaySrc && (
+            <img
+              src={displaySrc}
+              alt={alt}
+              decoding="async"
+              className="w-full h-full object-contain object-bottom drop-shadow-[0_8px_14px_rgba(0,0,0,0.55)]"
+            />
+          )}
         </div>
       ) : (
         <div className="absolute inset-0 flex items-center justify-center z-10">

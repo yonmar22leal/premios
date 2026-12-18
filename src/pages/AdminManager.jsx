@@ -393,7 +393,11 @@ const AdminManager = () => {
 
     const { error: upErr } = await supabase.storage
       .from('nominados')
-      .upload(filePath, blob, { upsert: true, contentType: mime });
+      .upload(filePath, blob, {
+        upsert: true,
+        contentType: mime,
+        cacheControl: '31536000',
+      });
 
     if (!upErr) {
       const { data: pub } = supabase.storage

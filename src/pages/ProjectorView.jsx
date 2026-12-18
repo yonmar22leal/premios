@@ -4,6 +4,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import { Smartphone } from 'lucide-react';
 import { supabase } from '../services/supabase.js';
 import { getVoteUrl } from '../utils/assets.js';
+import { preloadMediaUrls } from '../utils/imageCache.js';
 import {
   getStoredTheme,
   isValidTheme,
@@ -31,9 +32,31 @@ const ProjectorView = () => {
   const cacheRef = useRef({ categories: {} });
   const lastStateJsonRef = useRef(null);
 
+  const preloadAllNomineeMedia = useCallback(async () => {
+    try {
+      const { data } = await supabase
+        .from('nominees')
+        .select('img_url')
+        .not('img_url', 'is', null);
+      if (data?.length) {
+        preloadMediaUrls(
+          data.map((item) => item.img_url),
+          { concurrency: 4 }
+        );
+      }
+    } catch (err) {
+      console.warn('Error precargando imágenes de nominados:', err);
+    }
+  }, []);
+
   const loadNominees = useCallback(async (categoryId) => {
     if (cacheRef.current[categoryId]) {
-      setNominees(cacheRef.current[categoryId]);
+      const cached = cacheRef.current[categoryId];
+      setNominees(cached);
+      preloadMediaUrls(
+        cached.map((n) => n.img_url),
+        { concurrency: 6 }
+      );
       return;
     }
 
@@ -65,6 +88,10 @@ const ProjectorView = () => {
       const result = nomineesData || [];
       setNominees(result);
       cacheRef.current[categoryId] = result;
+      preloadMediaUrls(
+        result.map((n) => n.img_url),
+        { concurrency: 6 }
+      );
     } catch (err) {
       console.error('Error loadNominees', err);
       setNominees([]);
@@ -151,6 +178,7 @@ const ProjectorView = () => {
   useEffect(() => {
     const initTimeout = setTimeout(() => {
       fetchState(true);
+      preloadAllNomineeMedia();
     }, 0);
 
     const channel = supabase.channel('presentation_control');
@@ -163,6 +191,7 @@ const ProjectorView = () => {
       cacheRef.current = { categories: {} };
       lastStateJsonRef.current = null;
       fetchState(false);
+      preloadAllNomineeMedia();
     });
 
     channel.on('broadcast', { event: 'present_nominee' }, (payload) => {
@@ -220,7 +249,7 @@ const ProjectorView = () => {
       supabase.removeChannel(channel);
       clearInterval(interval);
     };
-  }, [fetchState]);
+  }, [fetchState, preloadAllNomineeMedia]);
 
   if (loading || !state) {
     return (

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { CheckCircle2, Clock, Lock, Send, ShieldCheck, Trophy } from 'lucide-react';
 import { supabase } from '../services/supabase.js';
 import { mediaUrl } from '../utils/assets.js';
+import { preloadMediaUrls, useCachedMediaSrc } from '../utils/imageCache.js';
 import { getVotedNomineeId, markCategoryVoted } from '../utils/votingCache.js';
 import CategorySelector from '../components/votingpage/CategorySelector.jsx';
 import NomineesGrid from '../components/votingpage/NomineesGrid.jsx';
@@ -124,8 +125,13 @@ const VotingPage = ({ isAdmin = false }) => {
         );
 
       if (!active) return;
-      setNominees(nomineesData || []);
+      const list = nomineesData || [];
+      setNominees(list);
       setLoadingNominees(false);
+      preloadMediaUrls(
+        list.map((n) => n.img_url),
+        { concurrency: 4 }
+      );
     };
 
     loadCategoryData();
@@ -183,6 +189,9 @@ const VotingPage = ({ isAdmin = false }) => {
 
   const selectedNominee = nominees.find(
     (n) => String(n.id) === String(selectedNomineeId)
+  );
+  const selectedNomineeSrc = useCachedMediaSrc(
+    selectedNominee?.img_url ? mediaUrl(selectedNominee.img_url) : ''
   );
   const votedNominee = nominees.find(
     (n) => String(n.id) === String(votedNomineeId)
@@ -299,9 +308,9 @@ const VotingPage = ({ isAdmin = false }) => {
         <div className="fixed bottom-0 inset-x-0 z-30 p-4 bg-slate-950/90 backdrop-blur-lg border-t border-amber-300/25 shadow-2xl animate-fadeIn">
           <div className="max-w-3xl mx-auto flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
-              {selectedNominee.img_url && (
+              {selectedNomineeSrc && (
                 <img
-                  src={mediaUrl(selectedNominee.img_url)}
+                  src={selectedNomineeSrc}
                   alt={selectedNominee.name}
                   className="w-11 h-11 rounded-full object-cover border-2 border-amber-300 bg-[radial-gradient(circle_at_top,rgba(251,191,36,0.28),rgba(127,29,29,0.55)_55%,rgba(2,6,23,0.95))] shrink-0"
                 />
